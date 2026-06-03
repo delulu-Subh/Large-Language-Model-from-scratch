@@ -1,0 +1,530 @@
+"""
+config.py  —  Centralised Configuration for the LLM Project
+=============================================================
+What this file does:
+  - Defines ALL hyperparameters for every part of the project in one place.
+  - Provides several ready-to-use preset configs (nano → large).
+  - Lets you override any setting from the command line.
+  - Prints a full summary of the active config so you always know
+    exactly what settings a run used.
+
+Why have a config file?
+  Without it, hyperparameters are scattered across train.py, model.py,
+  and generate.py.  Changing the model size means editing 3 files.
+  With config.py, you change ONE thing and everything else picks it up.
+
+How to use it in your other files:
+    from config import get_config
+
+    cfg = get_config()           # loads defaults + any CLI overrides
+    print(cfg)                   # shows every setting
+
+    # Use individual values:
+    model = GPT(cfg.model)       # GPTConfig lives inside cfg.model
+    lr    = cfg.train.lr         # training settings in cfg.train
+    path  = cfg.paths.checkpoint # file paths in cfg.paths
+
+Preset sizes (pass --preset when running train.py):
+    nano    →  ~200K  params  (trains in minutes on a laptop CPU)
+    small   →  ~10M   params  (good for experimenting on a GPU)
+    medium  →  ~85M   params  (GPT-2 small equivalent)
+    large   →  ~350M  params  (GPT-2 medium equivalent, needs a good GPU)
+"""
+
+import os
+import sys
+import json
+import argparse
+from dataclasses import dataclass, field, asdict
+from typing import Optional
+
+
+# ===========================================================================
+# SUB-CONFIGS  —  grouped by concern
+# ===========================================================================
+
+@dataclass
+class ModelConfig:
+    """
+    Architecture hyperparameters.
+    These define the SIZE and SHAPE of the transformer.
+
+    Changing any of these changes the model architecture, so you cannot
+    load a checkpoint trained with different values.
+    """
+    vocab_size  : int   = 2000   # must match your tokenizer's vocab_size
+    block_size  : int   = 256    # context window (max tokens seen at once)
+    n_layer     : int   = 6      # number of stacked transformer blocks
+    n_head      : int   = 6      # attention heads per block
+    n_embd      : int   = 384    # embedding dimension (must be divisible by n_head)
+    dropout     : float = 0.1    # dropout probability (0.0 = disabled)
+    bias        : bool  = True   # use bias in Linear + LayerNorm layers
+
+
+@dataclass
+class TrainConfig:
+    """
+    Training loop hyperparameters.
+    These control HOW the model learns, not what shape it is.
+    You can safely change these between runs without invalidating checkpoints.
+    """
+    # ── Batching ──────────────────────────────────────────────────────
+    batch_size    : int   = 32      # sequences per gradient update
+    max_iters     : int   = 5000    # total training steps
+
+    # ── Optimiser (AdamW) ─────────────────────────────────────────────
+    lr            : float = 3e-4    # peak learning rate
+    weight_decay  : float = 0.1     # L2 regularisation on weight matrices
+    beta1         : float = 0.9     # AdamW first moment (momentum)
+    beta2         : float = 0.95    # AdamW second moment (RMS)
+    grad_clip     : float = 1.0     # gradient norm clipping (0 = disabled)
+
+    # ── Learning rate schedule ────────────────────────────────────────
+    warmup_iters  : int   = 100     # steps to linearly ramp LR from 0 → lr
+    lr_decay_iters: int   = 5000    # steps over which cosine decay runs
+    min_lr        : float = 3e-5    # LR floor (never drops below this)
+
+    # ── Logging and saving ────────────────────────────────────────────
+    eval_interval : int   = 250     # evaluate on val set every N steps
+    save_interval : int   = 500     # save checkpoint every N steps
+    eval_iters    : int   = 50      # batches to average for val loss estimate
+    log_interval  : int   = 10      # print training loss every N steps
+
+    # ── Data split ────────────────────────────────────────────────────
+    val_split     : float = 0.1     # fraction of data held out for validation
+
+    # ── Reproducibility ───────────────────────────────────────────────
+    seed          : int   = 1337    # random seed (set to 0 to disable)
+
+
+@dataclass
+class GenerateConfig:
+    """
+    Inference / generation hyperparameters.
+    These only affect generate.py, not training at all.
+    """
+    max_new_tokens : int   = 200    # how many tokens to generate per prompt
+    temperature    : float = 1.0    # <1=focused, >1=creative (1.0=neutral)
+    top_k          : int   = 50     # only sample from top-K most likely tokens
+    stream         : bool  = True   # print tokens one-by-one as they're generated
+
+
+@dataclass
+class PathConfig:
+    """
+    All file paths used by the project.
+    Change these if you want to store files in different locations.
+    """
+    data_dir       : str = "data"              # folder for raw + tokenized data
+    raw_text       : str = "data/input.txt"    # training corpus
+    train_bin      : str = "data/train.bin"    # tokenized training data
+    val_bin        : str = "data/val.bin"      # tokenized validation data
+    tokenizer      : str = "tokenizer.json"    # saved tokenizer vocabulary
+    checkpoint     : str = "checkpoint.pt"     # saved model weights
+    log_file       : str = "train_log.txt"     # optional training log (can be "")
+
+
+# ===========================================================================
+# MASTER CONFIG  —  holds all sub-configs together
+# ===========================================================================
+
+@dataclass
+class Config:
+    """
+    The single object you pass around everywhere in the project.
+
+    Usage:
+        from config import get_config
+        cfg = get_config()
+
+        cfg.model.n_layer     # → 6
+        cfg.train.lr          # → 0.0003
+        cfg.paths.checkpoint  # → "checkpoint.pt"
+        cfg.generate.temp     # → 1.0
+    """
+    model    : ModelConfig    = field(default_factory=ModelConfig)
+    train    : TrainConfig    = field(default_factory=TrainConfig)
+    generate : GenerateConfig = field(default_factory=GenerateConfig)
+    paths    : PathConfig     = field(default_factory=PathConfig)
+    preset   : str            = "custom"   # which preset was used (if any)
+
+    # ------------------------------------------------------------------
+    # Validation
+    # ------------------------------------------------------------------
+
+    def validate(self) -> None:
+        """
+        Check that the config values are internally consistent.
+        Raises ValueError with a helpful message if something is wrong.
+        """
+        m = self.model
+        t = self.train
+
+        if m.n_embd % m.n_head != 0:
+            raise ValueError(
+                f"n_embd ({m.n_embd}) must be divisible by n_head ({m.n_head}). "
+                f"Try n_embd={m.n_head * (m.n_embd // m.n_head)} or "
+                f"n_head={m.n_embd // (m.n_embd // m.n_head)}."
+            )
+
+        if m.vocab_size < 256:
+            raise ValueError(
+                f"vocab_size ({m.vocab_size}) must be >= 256 "
+                f"(the tokenizer always starts with 256 base byte tokens)."
+            )
+
+        if m.block_size < 8:
+            raise ValueError(f"block_size ({m.block_size}) is too small. Use at least 8.")
+
+        if t.min_lr >= t.lr:
+            raise ValueError(
+                f"min_lr ({t.min_lr}) must be less than lr ({t.lr})."
+            )
+
+        if t.warmup_iters >= t.max_iters:
+            raise ValueError(
+                f"warmup_iters ({t.warmup_iters}) must be less than "
+                f"max_iters ({t.max_iters})."
+            )
+
+        if not (0.0 < t.val_split < 1.0):
+            raise ValueError(f"val_split ({t.val_split}) must be between 0 and 1.")
+
+        if self.generate.temperature <= 0:
+            raise ValueError(
+                f"temperature ({self.generate.temperature}) must be > 0. "
+                f"Use a very small value like 0.01 instead of 0 for near-greedy."
+            )
+
+    # ------------------------------------------------------------------
+    # Serialisation
+    # ------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        """Convert the entire config to a plain Python dictionary."""
+        return {
+            "preset"   : self.preset,
+            "model"    : asdict(self.model),
+            "train"    : asdict(self.train),
+            "generate" : asdict(self.generate),
+            "paths"    : asdict(self.paths),
+        }
+
+    def save(self, path: str) -> None:
+        """Save the config to a JSON file (useful for logging experiment settings)."""
+        with open(path, "w") as f:
+            json.dump(self.to_dict(), f, indent=2)
+        print(f"Config saved to {path}")
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Config":
+        """Reconstruct a Config from a plain dictionary (e.g. loaded from JSON)."""
+        cfg          = cls()
+        cfg.preset   = d.get("preset", "custom")
+        cfg.model    = ModelConfig(**d["model"])
+        cfg.train    = TrainConfig(**d["train"])
+        cfg.generate = GenerateConfig(**d["generate"])
+        cfg.paths    = PathConfig(**d["paths"])
+        return cfg
+
+    @classmethod
+    def load(cls, path: str) -> "Config":
+        """Load a config from a JSON file."""
+        with open(path) as f:
+            d = json.load(f)
+        cfg = cls.from_dict(d)
+        print(f"Config loaded from {path}  (preset={cfg.preset})")
+        return cfg
+
+    # ------------------------------------------------------------------
+    # Pretty print
+    # ------------------------------------------------------------------
+
+    def __str__(self) -> str:
+        """
+        Human-readable summary of all settings.
+        Printed at the start of every training run so you have a record.
+        """
+        lines = [
+            "",
+            "╔══════════════════════════════════════════════════════╗",
+            f"║  Config  (preset: {self.preset:<34}║",
+            "╠══════════════════════════════════════════════════════╣",
+            "║  MODEL                                               ║",
+            f"║    vocab_size  : {self.model.vocab_size:<35}║",
+            f"║    block_size  : {self.model.block_size:<35}║",
+            f"║    n_layer     : {self.model.n_layer:<35}║",
+            f"║    n_head      : {self.model.n_head:<35}║",
+            f"║    n_embd      : {self.model.n_embd:<35}║",
+            f"║    dropout     : {self.model.dropout:<35}║",
+            f"║    bias        : {str(self.model.bias):<35}║",
+            "╠══════════════════════════════════════════════════════╣",
+            "║  TRAINING                                            ║",
+            f"║    batch_size  : {self.train.batch_size:<35}║",
+            f"║    max_iters   : {self.train.max_iters:<35}║",
+            f"║    lr          : {self.train.lr:<35}║",
+            f"║    weight_decay: {self.train.weight_decay:<35}║",
+            f"║    grad_clip   : {self.train.grad_clip:<35}║",
+            f"║    warmup_iters: {self.train.warmup_iters:<35}║",
+            f"║    val_split   : {self.train.val_split:<35}║",
+            "╠══════════════════════════════════════════════════════╣",
+            "║  GENERATION                                          ║",
+            f"║    max_tokens  : {self.generate.max_new_tokens:<35}║",
+            f"║    temperature : {self.generate.temperature:<35}║",
+            f"║    top_k       : {self.generate.top_k:<35}║",
+            "╠══════════════════════════════════════════════════════╣",
+            "║  PATHS                                               ║",
+            f"║    raw_text    : {self.paths.raw_text:<35}║",
+            f"║    checkpoint  : {self.paths.checkpoint:<35}║",
+            f"║    tokenizer   : {self.paths.tokenizer:<35}║",
+            "╚══════════════════════════════════════════════════════╝",
+            "",
+        ]
+        return "\n".join(lines)
+
+
+# ===========================================================================
+# PRESET CONFIGURATIONS
+# Named sizes so you don't have to look up "what n_embd should I use?"
+# ===========================================================================
+
+PRESETS: dict[str, dict] = {
+
+    # ── nano ─────────────────────────────────────────────────────────
+    # ~200K parameters.  Trains in minutes on a laptop CPU.
+    # Good for: verifying your code works end-to-end before scaling up.
+    "nano": dict(
+        n_layer=4, n_head=4, n_embd=128,
+        block_size=64, batch_size=16, max_iters=2000,
+        lr=3e-4, warmup_iters=50, lr_decay_iters=2000,
+    ),
+
+    # ── small ────────────────────────────────────────────────────────
+    # ~10M parameters.  Trains in hours on a single GPU.
+    # Good for: first real experiments, Shakespeare-scale datasets.
+    "small": dict(
+        n_layer=6, n_head=6, n_embd=384,
+        block_size=256, batch_size=32, max_iters=5000,
+        lr=3e-4, warmup_iters=100, lr_decay_iters=5000,
+    ),
+
+    # ── medium ───────────────────────────────────────────────────────
+    # ~85M parameters.  GPT-2 small equivalent.
+    # Trains in days on a consumer GPU (RTX 3090 etc.).
+    "medium": dict(
+        n_layer=12, n_head=12, n_embd=768,
+        block_size=1024, batch_size=64, max_iters=100_000,
+        lr=3e-4, warmup_iters=2000, lr_decay_iters=100_000,
+        min_lr=3e-5,
+    ),
+
+    # ── large ────────────────────────────────────────────────────────
+    # ~350M parameters.  GPT-2 medium equivalent.
+    # Needs multiple GPUs or a cloud instance for practical training.
+    "large": dict(
+        n_layer=24, n_head=16, n_embd=1024,
+        block_size=1024, batch_size=128, max_iters=300_000,
+        lr=2e-4, warmup_iters=5000, lr_decay_iters=300_000,
+        min_lr=2e-5,
+    ),
+}
+
+
+def apply_preset(cfg: Config, preset_name: str) -> Config:
+    """
+    Apply a named preset to a Config object.
+    Only overrides the fields listed in the preset dict —
+    everything else stays at its default value.
+
+    Args:
+        cfg         : Config object to modify
+        preset_name : one of "nano", "small", "medium", "large"
+
+    Returns:
+        the same Config object, modified in place
+    """
+    if preset_name not in PRESETS:
+        raise ValueError(
+            f"Unknown preset '{preset_name}'. "
+            f"Choose from: {list(PRESETS.keys())}"
+        )
+
+    p = PRESETS[preset_name]
+
+    # Apply model-related preset values
+    for key in ("n_layer", "n_head", "n_embd", "block_size"):
+        if key in p:
+            setattr(cfg.model, key, p[key])
+
+    # Apply training-related preset values
+    for key in ("batch_size", "max_iters", "lr", "warmup_iters",
+                "lr_decay_iters", "min_lr"):
+        if key in p:
+            setattr(cfg.train, key, p[key])
+
+    cfg.preset = preset_name
+    return cfg
+
+
+# ===========================================================================
+# CLI ARGUMENT PARSER
+# Lets you override any config value from the command line.
+# ===========================================================================
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    """
+    Build an ArgumentParser that exposes every config field as a CLI flag.
+
+    Examples:
+        python train.py --preset small
+        python train.py --preset nano --n_layer 8 --lr 1e-3
+        python train.py --batch_size 64 --max_iters 10000
+    """
+    p = argparse.ArgumentParser(
+        description="Train a GPT language model from scratch",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    # ── Preset ────────────────────────────────────────────────────────
+    p.add_argument("--preset",   type=str, default=None,
+                   choices=list(PRESETS.keys()),
+                   help="Named model size preset (overrides individual model flags)")
+
+    # ── Resume ────────────────────────────────────────────────────────
+    p.add_argument("--resume",   action="store_true",
+                   help="Resume training from an existing checkpoint")
+
+    # ── Model ─────────────────────────────────────────────────────────
+    p.add_argument("--vocab_size",  type=int,   help="Vocabulary size")
+    p.add_argument("--block_size",  type=int,   help="Context window length")
+    p.add_argument("--n_layer",     type=int,   help="Number of transformer blocks")
+    p.add_argument("--n_head",      type=int,   help="Number of attention heads")
+    p.add_argument("--n_embd",      type=int,   help="Embedding dimension")
+    p.add_argument("--dropout",     type=float, help="Dropout probability")
+    p.add_argument("--no_bias",     action="store_true",
+                   help="Disable bias in Linear and LayerNorm layers")
+
+    # ── Training ──────────────────────────────────────────────────────
+    p.add_argument("--batch_size",    type=int,   help="Batch size")
+    p.add_argument("--max_iters",     type=int,   help="Total training steps")
+    p.add_argument("--lr",            type=float, help="Peak learning rate")
+    p.add_argument("--weight_decay",  type=float, help="Weight decay")
+    p.add_argument("--grad_clip",     type=float, help="Gradient clipping norm")
+    p.add_argument("--warmup_iters",  type=int,   help="LR warmup steps")
+    p.add_argument("--val_split",     type=float, help="Validation data fraction")
+    p.add_argument("--seed",          type=int,   help="Random seed")
+
+    # ── Generation ────────────────────────────────────────────────────
+    p.add_argument("--max_new_tokens", type=int,   help="Tokens to generate")
+    p.add_argument("--temperature",    type=float, help="Sampling temperature")
+    p.add_argument("--top_k",          type=int,   help="Top-k sampling")
+
+    # ── Paths ─────────────────────────────────────────────────────────
+    p.add_argument("--data_dir",    type=str, help="Data directory")
+    p.add_argument("--checkpoint",  type=str, help="Checkpoint file path")
+    p.add_argument("--tokenizer",   type=str, help="Tokenizer JSON file path")
+
+    return p
+
+
+def get_config(args: Optional[argparse.Namespace] = None) -> Config:
+    """
+    Build the final Config object.
+
+    Priority (highest → lowest):
+        1. CLI arguments   (--n_layer 8)
+        2. Preset values   (--preset small)
+        3. Default values  (defined in the dataclasses above)
+
+    This is the function you call at the top of train.py and generate.py.
+
+    Args:
+        args : parsed argparse.Namespace, or None to parse sys.argv automatically
+
+    Returns:
+        a validated Config object
+    """
+    if args is None:
+        parser = build_arg_parser()
+        args   = parser.parse_args()
+
+    cfg = Config()
+
+    # Step 1: Apply preset (if given) — overrides defaults
+    if hasattr(args, "preset") and args.preset:
+        apply_preset(cfg, args.preset)
+
+    # Step 2: Apply individual CLI flags — overrides preset
+    # Model
+    if args.vocab_size  is not None: cfg.model.vocab_size  = args.vocab_size
+    if args.block_size  is not None: cfg.model.block_size  = args.block_size
+    if args.n_layer     is not None: cfg.model.n_layer     = args.n_layer
+    if args.n_head      is not None: cfg.model.n_head      = args.n_head
+    if args.n_embd      is not None: cfg.model.n_embd      = args.n_embd
+    if args.dropout     is not None: cfg.model.dropout     = args.dropout
+    if getattr(args, "no_bias", False):  cfg.model.bias    = False
+
+    # Training
+    if args.batch_size   is not None: cfg.train.batch_size   = args.batch_size
+    if args.max_iters    is not None: cfg.train.max_iters    = args.max_iters
+    if args.lr           is not None: cfg.train.lr           = args.lr
+    if args.weight_decay is not None: cfg.train.weight_decay = args.weight_decay
+    if args.grad_clip    is not None: cfg.train.grad_clip    = args.grad_clip
+    if args.warmup_iters is not None: cfg.train.warmup_iters = args.warmup_iters
+    if args.val_split    is not None: cfg.train.val_split    = args.val_split
+    if args.seed         is not None: cfg.train.seed         = args.seed
+
+    # Generation
+    if args.max_new_tokens is not None: cfg.generate.max_new_tokens = args.max_new_tokens
+    if args.temperature    is not None: cfg.generate.temperature    = args.temperature
+    if args.top_k          is not None: cfg.generate.top_k          = args.top_k
+
+    # Paths
+    if args.data_dir   is not None:
+        cfg.paths.data_dir   = args.data_dir
+        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.txt")
+        cfg.paths.train_bin  = os.path.join(args.data_dir, "train.bin")
+        cfg.paths.val_bin    = os.path.join(args.data_dir, "val.bin")
+    if args.checkpoint is not None: cfg.paths.checkpoint = args.checkpoint
+    if args.tokenizer  is not None: cfg.paths.tokenizer  = args.tokenizer
+
+    # Step 3: Validate — catch mistakes early
+    cfg.validate()
+
+    return cfg
+
+
+# ===========================================================================
+# QUICK DEMO  —  python config.py
+# ===========================================================================
+
+if __name__ == "__main__":
+    print("Default config:")
+    print(Config())
+
+    print("\nNano preset:")
+    nano = Config()
+    apply_preset(nano, "nano")
+    print(nano)
+
+    print("\nSmall preset:")
+    small = Config()
+    apply_preset(small, "small")
+    print(small)
+
+    # Save and reload
+    small.save("config_small.json")
+    reloaded = Config.load("config_small.json")
+    print(f"\nReloaded preset: {reloaded.preset}")
+    print(f"n_embd matches: {reloaded.model.n_embd == small.model.n_embd}")
+
+    # Validate catches mistakes
+    print("\nTesting validation ...")
+    try:
+        bad = Config()
+        bad.model.n_embd = 100   # not divisible by n_head=6
+        bad.validate()
+    except ValueError as e:
+        print(f"  Caught error (expected): {e}")
+
+    print("\nAll checks passed.")
