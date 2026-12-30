@@ -164,6 +164,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const skipHistoryLoadRef = useRef<string | null>(null);
   const conversationListRequestRef = useRef(0);
+  const conversationMessagesRequestRef = useRef(0);
 
   const loadConversations = useCallback(async () => {
     const requestId = ++conversationListRequestRef.current;
@@ -237,13 +238,14 @@ export default function App() {
       skipHistoryLoadRef.current = null;
       return;
     }
+    const requestId = ++conversationMessagesRequestRef.current;
     let cancelled = false;
     void (async () => {
       try {
         const response = await fetch(`/api/conversations/${activeId}/messages`);
         if (!response.ok) throw new Error(await readError(response));
         const rows = await response.json();
-        if (!cancelled) {
+        if (!cancelled && requestId === conversationMessagesRequestRef.current) {
           setMessages(rows.map((row: Message) => ({ ...row, id: row.id || newId() })));
           setError("");
         }
@@ -315,6 +317,9 @@ export default function App() {
     setError("");
     setInput("");
     setLoading(true);
+    // A pending history request must not replace the optimistic streaming
+    // transcript after generation begins for this conversation.
+    conversationMessagesRequestRef.current += 1;
 
     let conversationId = activeId;
     const editId = editingMessageId;
@@ -436,7 +441,6 @@ export default function App() {
       }
     } finally {
       abortRef.current = null;
-      setLoading(false);
       if (createdNewConversation) {
         const requestId = ++conversationListRequestRef.current;
         try {
@@ -465,6 +469,7 @@ export default function App() {
           // Preserve the in-memory transcript if history refresh is unavailable.
         }
       }
+      setLoading(false);
       textareaRef.current?.focus();
     }
   };
@@ -482,6 +487,7 @@ export default function App() {
     const replaceLastAssistant = lastMessage.role === "assistant";
     setError("");
     setLoading(true);
+    conversationMessagesRequestRef.current += 1;
     setEditingMessageId(null);
     const conversationId = activeId;
     const assistantId = newId();
@@ -553,7 +559,6 @@ export default function App() {
       }
     } finally {
       abortRef.current = null;
-      setLoading(false);
       void loadConversations();
       try {
         const historyResponse = await fetch(
@@ -563,6 +568,7 @@ export default function App() {
       } catch {
         // Keep the locally rendered result if refreshing history fails.
       }
+      setLoading(false);
       textareaRef.current?.focus();
     }
   };
