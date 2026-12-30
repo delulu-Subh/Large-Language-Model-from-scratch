@@ -231,3 +231,39 @@ def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences():
 def test_legacy_checkpoint_without_rng_state_is_recognized():
     assert train.restore_rng_state(None) is False
     assert train.restore_rng_state({}) is False
+
+
+
+def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, monkeypatch):
+    import numpy as np
+
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.1,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_path = tmp_path / "resume-rng.pt"
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"paired": true}', encoding="utf-8")
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+
+    np.random.seed(1937)
+    torch.manual_seed(9271)
+    train.save_checkpoint(model, optimizer, step=4, val_loss=1.25)
+    expected_numpy = np.random.randint(0, 2**31, size=8).tolist()
+    expected_torch = torch.randint(0, 2**31, (8,)).tolist()
+
+    np.random.seed(4)
+    torch.manual_seed(8)
+    start_step, best_val_loss = train.load_checkpoint(model, optimizer, "cpu")
+
+    assert start_step == 4
+    assert best_val_loss == 1.25
+    assert np.random.randint(0, 2**31, size=8).tolist() == expected_numpy
+    assert torch.randint(0, 2**31, (8,)).tolist() == expected_torch
