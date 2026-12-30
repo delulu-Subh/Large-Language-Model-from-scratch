@@ -1,0 +1,83 @@
+import json
+
+import numpy as np
+import pytest
+import torch
+
+import train
+
+
+def make_toy_tokenizer(path):
+    from tokenizer import BPETokenizer
+    tokenizer = BPETokenizer()
+    tokenizer.train(("the quick brown fox jumps over the lazy dog. " * 20), vocab_size=280)
+    tokenizer.save(str(path))
+
+
+def configure_paths(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    source = data_dir / "input.txt"
+    source.write_text(("the quick brown fox jumps over the lazy dog.\n" * 100), encoding="utf-8")
+    tokenizer = tmp_path / "tokenizer.json"
+    train_bin = data_dir / "train.bin"
+    val_bin = data_dir / "val.bin"
+    manifest = data_dir / "pretraining_manifest.json"
+
+    monkeypatch.setattr(train, "DATA_FILE", str(source))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer))
+    monkeypatch.setattr(train, "TRAIN_BIN", str(train_bin))
+    monkeypatch.setattr(train, "VAL_BIN", str(val_bin))
+    monkeypatch.setattr(train, "MANIFEST_FILE", str(manifest))
+    monkeypatch.setattr(train, "TOKENIZER_SAMPLE_SIZE", 500)
+    monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 280)
+    monkeypatch.setattr(train, "MAX_DATA_CHARS", 10_000)
+    monkeypatch.setattr(train, "BLOCK_SIZE", 16)
+    monkeypatch.setattr(train, "VAL_SPLIT", 0.2)
+    monkeypatch.setattr(train, "BATCH_SIZE", 2)
+    train.clear_batch_cache()
+    return source, tokenizer, train_bin, val_bin, manifest
+
+
+def test_prepare_data_streams_tokens_and_writes_manifest(monkeypatch, tmp_path):
+    source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+    vocab_size = train.prepare_data()
+
+    assert vocab_size == 280
+    assert train_bin.exists() and val_bin.exists()
+    report = json.loads(manifest.read_text(encoding="utf-8"))
+    assert report["total_tokens"] == report["train_tokens"] + report["val_tokens"]
+    assert train_bin.stat().st_size == report["train_tokens"] * 2
+    assert val_bin.stat().st_size == report["val_tokens"] * 2
+    assert report["signature"]["source_size_bytes"] == source.stat().st_size
+
+
+def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
+    source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+    train.prepare_data()
+    before = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
+
+    source.write_text(source.read_text(encoding="utf-8") + "new data " * 100, encoding="utf-8")
+    train.prepare_data()
+    after = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
+
+    assert after > before
+    assert train_bin.exists() and val_bin.exists()
+
+
+def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
+    source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+    train.prepare_data()
+    train.clear_batch_cache()
+
+    x, y = train.get_batch("train", "cpu")
+    assert x.shape == (2, 16)
+    assert y.shape == (2, 16)
+    assert x.dtype == torch.long
+    assert y.dtype == torch.long
+    assert torch.equal(x[:, 1:], y[:, :-1])
+
+
+def test_get_batch_rejects_unknown_split():
+    with pytest.raises(ValueError, match="split must be"):
+        train.get_batch("test", "cpu")

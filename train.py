@@ -6,6 +6,8 @@ import os
 import math
 import time
 import argparse
+import json
+import shutil
 import numpy as np
 import torch
 
@@ -23,6 +25,10 @@ TRAIN_BIN = "data/train.bin"
 VAL_BIN = "data/val.bin"
 VAL_SPLIT = 0.1
 CHECKPOINT_PATH = "checkpoint.pt"
+MANIFEST_FILE = "data/pretraining_manifest.json"
+
+# Memory-mapped token arrays are opened once per process, not once per batch.
+_DATA_CACHE: dict[str, np.memmap] = {}
 
 # Tokenizer settings
 TOKENIZER_SAMPLE_SIZE = 1_000_000
@@ -67,7 +73,45 @@ DEVICE = (
 # 1. DATA PREPARATION
 # ===========================================================================
 
+def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
+    """Return inexpensive source metadata used to invalidate token caches."""
+    source = os.stat(DATA_FILE)
+    tokenizer_stat = os.stat(tokenizer_path)
+    return {
+        "format_version": 2,
+        "source_path": os.path.abspath(DATA_FILE),
+        "source_size_bytes": source.st_size,
+        "source_mtime_ns": source.st_mtime_ns,
+        "max_data_chars": MAX_DATA_CHARS,
+        "val_split": VAL_SPLIT,
+        "block_size": BLOCK_SIZE,
+        "tokenizer_path": os.path.abspath(tokenizer_path),
+        "tokenizer_size_bytes": tokenizer_stat.st_size,
+        "tokenizer_mtime_ns": tokenizer_stat.st_mtime_ns,
+        "vocab_size": vocab_size,
+        "dtype": "uint16",
+    }
+
+
+def clear_batch_cache() -> None:
+    """Close references to cached memory maps after token files are replaced."""
+    _DATA_CACHE.clear()
+
+
+def _copy_exact(source_path: str, destination_path: str, byte_count: int) -> None:
+    """Copy exactly byte_count bytes without loading the full file in memory."""
+    remaining = byte_count
+    with open(source_path, "rb") as source, open(destination_path, "wb") as destination:
+        while remaining:
+            chunk = source.read(min(8 * 1024 * 1024, remaining))
+            if not chunk:
+                raise IOError("Unexpected end of temporary token file while splitting")
+            destination.write(chunk)
+            remaining -= len(chunk)
+
+
 def prepare_data() -> int:
+    """Prepare BPE token files using bounded memory and a verifiable cache key."""
     os.makedirs("data", exist_ok=True)
 
     if not os.path.exists(DATA_FILE):
@@ -78,112 +122,151 @@ def prepare_data() -> int:
         tok = BPETokenizer.load(TOKENIZER_FILE)
     else:
         print("No tokenizer found - training a new one ...")
+        with open(DATA_FILE, "r", encoding="utf-8") as source:
+            text = source.read(TOKENIZER_SAMPLE_SIZE)
 
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
-            text = f.read(TOKENIZER_SAMPLE_SIZE)
-
-        print(f"Training tokenizer on sample ({len(text) / 1_000_000:.1f} MB)")
-
+        print(f"Training tokenizer on sample ({len(text) / 1_000_000:.2f} million characters)")
         tok = BPETokenizer()
-        tok.train(
-            text,
-            vocab_size=TOKENIZER_VOCAB_SIZE,
-            verbose=False,
-        )
+        tok.train(text, vocab_size=TOKENIZER_VOCAB_SIZE, verbose=False)
         tok.save(TOKENIZER_FILE)
-
         del text
 
     vocab_size = len(tok)
-
-    if (
-        os.path.exists(TRAIN_BIN)
-        and os.path.getsize(TRAIN_BIN) > 0
-        and os.path.exists(VAL_BIN)
-        and os.path.getsize(VAL_BIN) > 0
-    ):
-        print("Found valid tokenized files - skipping tokenisation.")
-        return vocab_size
-
-    print(f"Tokenising {DATA_FILE} ...")
-    print(f"Using first {MAX_DATA_CHARS / 1_000_000:.1f} MB for this CPU test run.")
-
-    chunk_size = 100_000
-    all_ids = []
-    chunk_num = 0
-    total_chars = 0
-
-    with open(DATA_FILE, "r", encoding="utf-8") as f:
-        while total_chars < MAX_DATA_CHARS:
-            remaining = MAX_DATA_CHARS - total_chars
-            text = f.read(min(chunk_size, remaining))
-
-            if not text:
-                break
-
-            total_chars += len(text)
-            chunk_num += 1
-            print(f"Encoding chunk {chunk_num}...")
-
-            ids = tok.encode(text)
-            all_ids.extend(ids)
-
-            del text
-            del ids
-
-    ids = all_ids
-    print(f"  encoded {len(ids):,} tokens")
-
-    if len(ids) <= BLOCK_SIZE + 1:
+    if vocab_size > np.iinfo(np.uint16).max + 1:
         raise ValueError(
-            f"Dataset too small after tokenisation. "
-            f"Need more than {BLOCK_SIZE + 1} tokens, found {len(ids)}."
+            f"Vocabulary size {vocab_size} exceeds uint16 token storage capacity"
         )
 
-    split_at = int(len(ids) * (1 - VAL_SPLIT))
+    signature = _cache_signature(TOKENIZER_FILE, vocab_size)
+    if (
+        os.path.isfile(TRAIN_BIN)
+        and os.path.isfile(VAL_BIN)
+        and os.path.isfile(MANIFEST_FILE)
+    ):
+        try:
+            with open(MANIFEST_FILE, "r", encoding="utf-8") as manifest_file:
+                manifest = json.load(manifest_file)
+            train_tokens = int(manifest["train_tokens"])
+            val_tokens = int(manifest["val_tokens"])
+            cache_valid = (
+                manifest.get("signature") == signature
+                and os.path.getsize(TRAIN_BIN) == train_tokens * 2
+                and os.path.getsize(VAL_BIN) == val_tokens * 2
+                and train_tokens > BLOCK_SIZE
+                and val_tokens > BLOCK_SIZE
+            )
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            cache_valid = False
 
-    train_ids = np.array(ids[:split_at], dtype=np.uint16)
-    val_ids = np.array(ids[split_at:], dtype=np.uint16)
+        if cache_valid:
+            print("Token cache matches the dataset, tokenizer, and training settings.")
+            return vocab_size
 
-    train_ids.tofile(TRAIN_BIN)
-    val_ids.tofile(VAL_BIN)
+    print(f"Tokenising {DATA_FILE} in bounded-memory chunks ...")
+    temporary_tokens = TRAIN_BIN + ".all.tmp"
+    train_temporary = TRAIN_BIN + ".tmp"
+    val_temporary = VAL_BIN + ".tmp"
+    manifest_temporary = MANIFEST_FILE + ".tmp"
+    chunk_size = 100_000
+    total_chars = 0
+    token_count = 0
 
-    print(f"  Train: {len(train_ids):,} tokens -> {TRAIN_BIN}")
-    print(f"  Val  : {len(val_ids):,} tokens -> {VAL_BIN}")
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as source, open(
+            temporary_tokens, "wb"
+        ) as output:
+            while total_chars < MAX_DATA_CHARS:
+                remaining = MAX_DATA_CHARS - total_chars
+                text = source.read(min(chunk_size, remaining))
+                if not text:
+                    break
 
+                total_chars += len(text)
+                ids = tok.encode(text)
+                if ids:
+                    np.asarray(ids, dtype=np.uint16).tofile(output)
+                    token_count += len(ids)
+                print(
+                    f"  encoded {total_chars:,} characters "
+                    f"({token_count:,} tokens)",
+                    end="\r",
+                    flush=True,
+                )
+
+        if token_count <= 2 * (BLOCK_SIZE + 1):
+            raise ValueError(
+                f"Dataset produced only {token_count} tokens; need enough data "
+                f"for train and validation splits of more than {BLOCK_SIZE + 1} tokens"
+            )
+
+        split_at = int(token_count * (1 - VAL_SPLIT))
+        train_tokens = split_at
+        val_tokens = token_count - split_at
+        _copy_exact(temporary_tokens, train_temporary, train_tokens * 2)
+        _copy_exact(
+            temporary_tokens,
+            val_temporary,
+            val_tokens * 2,
+        )
+
+        os.replace(train_temporary, TRAIN_BIN)
+        os.replace(val_temporary, VAL_BIN)
+
+        manifest = {
+            "signature": signature,
+            "source_characters_encoded": total_chars,
+            "total_tokens": token_count,
+            "train_tokens": train_tokens,
+            "val_tokens": val_tokens,
+        }
+        with open(manifest_temporary, "w", encoding="utf-8") as manifest_file:
+            json.dump(manifest, manifest_file, indent=2)
+        os.replace(manifest_temporary, MANIFEST_FILE)
+
+        print(f"\n  Train: {train_tokens:,} tokens -> {TRAIN_BIN}")
+        print(f"  Val  : {val_tokens:,} tokens -> {VAL_BIN}")
+    finally:
+        for temporary_path in (
+            temporary_tokens,
+            train_temporary,
+            val_temporary,
+            manifest_temporary,
+        ):
+            if os.path.exists(temporary_path):
+                os.remove(temporary_path)
+
+    clear_batch_cache()
     return vocab_size
-
 
 # ===========================================================================
 # 2. BATCH SAMPLER
 # ===========================================================================
 
 def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
-    data = np.memmap(
-        TRAIN_BIN if split == "train" else VAL_BIN,
-        dtype=np.uint16,
-        mode="r",
-    )
+    if split not in {"train", "val"}:
+        raise ValueError("split must be 'train' or 'val'")
 
-    if len(data) <= BLOCK_SIZE + 1:
+    path = os.path.abspath(TRAIN_BIN if split == "train" else VAL_BIN)
+    if path not in _DATA_CACHE:
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"Token file not found: {path}")
+        _DATA_CACHE[path] = np.memmap(path, dtype=np.uint16, mode="r")
+    data = _DATA_CACHE[path]
+
+    if len(data) < BLOCK_SIZE + 1:
         raise ValueError(
             f"{split} dataset too small. "
-            f"Need > {BLOCK_SIZE + 1} tokens, found {len(data)}."
+            f"Need at least {BLOCK_SIZE + 1} tokens, found {len(data)}."
         )
 
-    starts = torch.randint(
-        len(data) - BLOCK_SIZE,
-        (BATCH_SIZE,),
-    )
-
+    starts = torch.randint(0, len(data) - BLOCK_SIZE, (BATCH_SIZE,)).tolist()
     x = torch.stack([
-        torch.from_numpy(data[i:i + BLOCK_SIZE].astype(np.int64))
-        for i in starts
+        torch.from_numpy(data[index:index + BLOCK_SIZE].astype(np.int64))
+        for index in starts
     ])
-
     y = torch.stack([
-        torch.from_numpy(data[i + 1:i + BLOCK_SIZE + 1].astype(np.int64))
-        for i in starts
+        torch.from_numpy(data[index + 1:index + BLOCK_SIZE + 1].astype(np.int64))
+        for index in starts
     ])
 
     if device == "cuda":
@@ -194,7 +277,6 @@ def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
         y = y.to(device)
 
     return x, y
-
 
 # ===========================================================================
 # 3. LEARNING RATE SCHEDULE
