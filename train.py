@@ -8,11 +8,13 @@ import time
 import argparse
 import json
 import shutil
+from dataclasses import asdict
 import numpy as np
 import torch
 
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
+from checkpoint_utils import read_checkpoint
 
 
 # ===========================================================================
@@ -94,7 +96,11 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
 
 
 def clear_batch_cache() -> None:
-    """Close references to cached memory maps after token files are replaced."""
+    """Close cached memory maps before replacing their files (important on Windows)."""
+    for mapped in _DATA_CACHE.values():
+        memory_map = getattr(mapped, "_mmap", None)
+        if memory_map is not None and not memory_map.closed:
+            memory_map.close()
     _DATA_CACHE.clear()
 
 
@@ -199,9 +205,16 @@ def prepare_data() -> int:
                 f"for train and validation splits of more than {BLOCK_SIZE + 1} tokens"
             )
 
+        if not 0.0 < VAL_SPLIT < 1.0:
+            raise ValueError("VAL_SPLIT must be between 0 and 1")
         split_at = int(token_count * (1 - VAL_SPLIT))
         train_tokens = split_at
         val_tokens = token_count - split_at
+        if train_tokens < BLOCK_SIZE + 1 or val_tokens < BLOCK_SIZE + 1:
+            raise ValueError(
+                "The selected validation split leaves too few tokens in one "
+                "partition for the configured block size."
+            )
         _copy_exact(temporary_tokens, train_temporary, train_tokens * 2)
         _copy_exact(
             temporary_tokens,
@@ -209,6 +222,9 @@ def prepare_data() -> int:
             val_tokens * 2,
         )
 
+        # Release mapped files before replacement; Windows otherwise refuses
+        # to replace a file while its memory map is still open.
+        clear_batch_cache()
         os.replace(train_temporary, TRAIN_BIN)
         os.replace(val_temporary, VAL_BIN)
 
@@ -332,7 +348,9 @@ def save_checkpoint(
         "val_loss": val_loss,
         "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
-        "config": model.config,
+        # Plain dictionaries remain compatible with PyTorch's restricted
+        # weights-only loader and do not require unpickling a Python class.
+        "config": asdict(model.config),
     }, CHECKPOINT_PATH)
 
     print(
@@ -346,7 +364,7 @@ def load_checkpoint(
     optimizer: torch.optim.AdamW,
     device: str,
 ) -> tuple[int, float]:
-    ckpt = torch.load(CHECKPOINT_PATH, map_location=device)
+    ckpt = read_checkpoint(CHECKPOINT_PATH, device)
 
     model.load_state_dict(ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])

@@ -55,6 +55,7 @@ def test_prepare_data_streams_tokens_and_writes_manifest(monkeypatch, tmp_path):
 def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
     source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
     train.prepare_data()
+    train.get_batch("train", "cpu")  # hold an open memmap before regenerating
     before = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
 
     source.write_text(source.read_text(encoding="utf-8") + "new data " * 100, encoding="utf-8")
@@ -63,6 +64,7 @@ def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
 
     assert after > before
     assert train_bin.exists() and val_bin.exists()
+    assert not train._DATA_CACHE
 
 
 def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
