@@ -1,9 +1,14 @@
 from types import SimpleNamespace
 
+import pytest
 import torch
 from torch import nn
 
-from generate import generate_streaming, load_model_and_tokenizer
+from generate import (
+    generate_streaming,
+    generate_text,
+    load_model_and_tokenizer,
+)
 from checkpoint_utils import sha256_file
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
@@ -97,6 +102,24 @@ def test_generation_loader_verifies_checkpoint_tokenizer_pair(tmp_path):
     other_tokenizer = BPETokenizer()
     other_tokenizer.train("a different tokenizer training corpus " * 30, vocab_size=300)
     other_tokenizer.save(str(tokenizer_path))
-    import pytest
     with pytest.raises(ValueError, match="fingerprint does not match"):
         load_model_and_tokenizer(str(checkpoint_path), str(tokenizer_path), "cpu")
+
+
+@pytest.mark.parametrize("generator", [generate_text, generate_streaming])
+@pytest.mark.parametrize("temperature", [float("nan"), float("inf"), float("-inf")])
+def test_generation_wrappers_reject_non_finite_temperature(generator, temperature):
+    model = ScriptedModel("x")
+    tokenizer = ByteTokenizer()
+
+    with pytest.raises(
+        ValueError, match="temperature must be finite and greater than zero"
+    ):
+        generator(
+            model,
+            tokenizer,
+            prompt="Prompt: ",
+            max_tokens=1,
+            temperature=temperature,
+            top_k=1,
+        )

@@ -31,6 +31,7 @@ What "generating" means, in plain English:
 import os
 import argparse
 import codecs
+import math
 import torch
 
 from model import GPT
@@ -52,6 +53,20 @@ TEMPERATURE     = 1.0                # creativity knob (see below)
 TOP_K           = 50                 # only sample from top-K most likely tokens
 DEVICE = "cuda" if torch.cuda.is_available() else \
          "mps"  if torch.backends.mps.is_available() else "cpu"
+
+
+def _validate_generation_settings(
+    max_tokens: int,
+    temperature: float,
+    top_k: int | None,
+) -> None:
+    """Reject invalid sampling settings before model inference starts."""
+    if max_tokens < 1:
+        raise ValueError("max_tokens must be positive")
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("temperature must be finite and greater than zero")
+    if top_k is not None and top_k < 1:
+        raise ValueError("top_k must be positive")
 
 
 # ===========================================================================
@@ -182,12 +197,7 @@ def generate_text(
     """
     device = next(model.parameters()).device
 
-    if max_tokens < 1:
-        raise ValueError("max_tokens must be positive")
-    if temperature <= 0:
-        raise ValueError("temperature must be greater than zero")
-    if top_k is not None and top_k < 1:
-        raise ValueError("top_k must be positive")
+    _validate_generation_settings(max_tokens, temperature, top_k)
 
     # ── Encode the prompt ─────────────────────────────────────────────
     idx = encode_prompt(prompt, tokenizer, str(device))
@@ -243,14 +253,8 @@ def generate_streaming(
         (same as generate_text)
     """
     from torch.nn import functional as F
-    import math
 
-    if max_tokens < 1:
-        raise ValueError("max_tokens must be positive")
-    if temperature <= 0:
-        raise ValueError("temperature must be greater than zero")
-    if top_k is not None and top_k < 1:
-        raise ValueError("top_k must be positive")
+    _validate_generation_settings(max_tokens, temperature, top_k)
 
     device = next(model.parameters()).device
     idx    = encode_prompt(prompt, tokenizer, str(device))
@@ -439,8 +443,8 @@ if __name__ == "__main__":
     )
     if args.tokens < 1:
         raise SystemExit("--tokens must be positive")
-    if args.temp <= 0:
-        raise SystemExit("--temp must be greater than zero")
+    if not math.isfinite(args.temp) or args.temp <= 0:
+        raise SystemExit("--temp must be finite and greater than zero")
     if args.top_k < 1:
         raise SystemExit("--top_k must be positive")
 
