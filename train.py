@@ -515,7 +515,7 @@ def restore_rng_state(state: dict | None) -> bool:
         and len(cuda_states) == torch.cuda.device_count()
         and all(isinstance(item, torch.Tensor) for item in cuda_states)
     ):
-        torch.cuda.set_rng_state_all(cuda_states)
+        torch.cuda.set_rng_state_all([item.cpu() for item in cuda_states])
 
     return True
 
