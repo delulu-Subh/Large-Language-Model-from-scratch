@@ -13,9 +13,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: minigpt-ci-${{ github.head_ref || github.ref_name }}
-  # Preserve queued/running validation instead of cancelling it on each push.
-  # This is important while the feature branch receives a sequence of fixes.
+  # Give each commit its own run slot. Branch-wide concurrency can leave an
+  # old queued run blocking validation of the latest commit when runners are
+  # delayed; commit-scoped groups keep the newest validation independently queued.
+  group: minigpt-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
