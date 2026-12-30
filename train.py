@@ -8,7 +8,6 @@ import time
 import argparse
 import hashlib
 import json
-import random
 from dataclasses import asdict
 import numpy as np
 import torch
@@ -604,7 +603,6 @@ def load_checkpoint(
 
 def train(resume: bool = False) -> None:
     print(f"Device: {DEVICE}")
-    random.seed(SEED)
     np.random.seed(SEED)
     torch.manual_seed(SEED)
     if torch.cuda.is_available():
