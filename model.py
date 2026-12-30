@@ -355,11 +355,22 @@ class GPT(nn.Module):
         # ── LM head: project to vocabulary ───────────────────────────
         if targets is not None:
             # Training: compute logits for every position and calculate loss.
-            # F.cross_entropy expects (B*T, vocab_size) and (B*T,).
+            if targets.shape != idx.shape:
+                raise ValueError(
+                    f"targets shape {tuple(targets.shape)} must match input "
+                    f"shape {tuple(idx.shape)}"
+                )
+            if not torch.any(targets != -100):
+                raise ValueError(
+                    "targets contain no supervised positions; at least one "
+                    "label must differ from the ignore index -100"
+                )
+
             logits = self.lm_head(x)                    # (B, T, vocab_size)
-            loss   = F.cross_entropy(
+            loss = F.cross_entropy(
                 logits.view(-1, logits.size(-1)),        # (B*T, vocab_size)
                 targets.view(-1),                        # (B*T,)
+                ignore_index=-100,
             )
         else:
             # Inference: only compute logits for the last token (efficiency).
