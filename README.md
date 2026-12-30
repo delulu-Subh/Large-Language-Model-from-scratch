@@ -166,6 +166,13 @@ For a production frontend bundle served by FastAPI:
 Conversation data is stored in instance/minigpt.sqlite3 by default.
 Override this with MINIGPT_DB_PATH.
 
+Use the download icon beside any conversation in the history sidebar to export
+its complete message history as a portable JSON attachment. The API endpoint
+`GET /api/conversations/{conversation_id}/export` returns a versioned
+`minigpt-conversation` document containing the conversation metadata and
+ordered user/assistant messages. Export is read-only and does not modify the
+stored conversation.
+
 This initial web application is for local, single-user use only. It does not
 implement authentication or multi-user isolation. Keep the API bound to
 127.0.0.1; do not expose it to an untrusted network.
