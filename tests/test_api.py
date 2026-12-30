@@ -383,3 +383,60 @@ def test_system_prompt_length_is_bounded(tmp_path):
             },
         )
         assert response.status_code == 422
+
+
+def test_archive_restore_and_legacy_database_migration(tmp_path):
+    import sqlite3
+
+    legacy_path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(legacy_path)
+    connection.executescript(
+        """
+        CREATE TABLE conversations (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (conversation_id)
+                REFERENCES conversations(id) ON DELETE CASCADE
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO conversations VALUES (?, ?, ?, ?)",
+        ("legacy-id", "Legacy chat", "2026-01-01", "2026-01-01"),
+    )
+    connection.commit()
+    connection.close()
+
+    app = create_app(runtime=FakeRuntime(), db_path=legacy_path)
+    with TestClient(app) as client:
+        migrated = client.get("/api/conversations").json()
+        assert migrated[0]["is_archived"] is False
+
+        archived = client.patch(
+            "/api/conversations/legacy-id/archive",
+            json={"archived": True},
+        )
+        assert archived.status_code == 200
+        assert archived.json()["is_archived"] is True
+        assert client.get("/api/conversations").json() == []
+        archived_rows = client.get("/api/conversations?archived=true").json()
+        assert [item["id"] for item in archived_rows] == ["legacy-id"]
+
+        restored = client.patch(
+            "/api/conversations/legacy-id/archive",
+            json={"archived": False},
+        )
+        assert restored.status_code == 200
+        assert restored.json()["is_archived"] is False
+        assert [item["id"] for item in client.get("/api/conversations").json()] == [
+            "legacy-id"
+        ]

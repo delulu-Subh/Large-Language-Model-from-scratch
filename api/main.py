@@ -26,6 +26,10 @@ class RenameConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=100)
 
 
+class ArchiveConversationRequest(BaseModel):
+    archived: bool
+
+
 class GenerationSettings(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=4000)
     temperature: float = Field(default=0.7, gt=0.0, le=2.0)
@@ -220,8 +224,8 @@ def create_app(
         return active.model_info()
 
     @application.get("/api/conversations")
-    def list_conversations() -> list[dict[str, Any]]:
-        return store.list_conversations()
+    def list_conversations(archived: bool = False) -> list[dict[str, Any]]:
+        return store.list_conversations(archived=archived)
 
     @application.post("/api/conversations", status_code=201)
     def create_conversation() -> dict[str, Any]:
@@ -254,6 +258,21 @@ def create_app(
                     detail="Wait for the current response to finish before renaming this conversation",
                 )
             conversation = store.update_title(conversation_id, title)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return conversation
+
+    @application.patch("/api/conversations/{conversation_id}/archive")
+    def archive_conversation(
+        conversation_id: str, request: ArchiveConversationRequest
+    ) -> dict[str, Any]:
+        with conversation_lock:
+            if conversation_id in busy_conversations:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Wait for the current response to finish before archiving this conversation",
+                )
+            conversation = store.set_archived(conversation_id, request.archived)
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return conversation
@@ -292,6 +311,7 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
+            store.set_archived(conversation_id, False)
             previous_messages = store.list_messages(conversation_id)
             pending_user_message = store.add_message(
                 conversation_id, "user", content
@@ -345,6 +365,7 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
+            store.set_archived(conversation_id, False)
             edited = store.edit_user_message(conversation_id, message_id, content)
             if edited is None:
                 raise HTTPException(
@@ -386,6 +407,7 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
+            store.set_archived(conversation_id, False)
             messages = store.list_messages(conversation_id)
             if (
                 len(messages) < 2

@@ -73,7 +73,8 @@ class SQLiteConversationStore:
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    is_archived INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS messages (
@@ -93,6 +94,17 @@ class SQLiteConversationStore:
                     ON conversations(updated_at DESC);
                 """
             )
+            conversation_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(conversations)"
+                ).fetchall()
+            }
+            if "is_archived" not in conversation_columns:
+                connection.execute(
+                    "ALTER TABLE conversations ADD COLUMN "
+                    "is_archived INTEGER NOT NULL DEFAULT 0"
+                )
 
     @staticmethod
     def _conversation_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -101,6 +113,7 @@ class SQLiteConversationStore:
             "title": row["title"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            "is_archived": bool(row["is_archived"]),
         }
 
     @staticmethod
@@ -136,17 +149,33 @@ class SQLiteConversationStore:
             ).fetchone()
         return self._conversation_dict(row) if row else None
 
-    def list_conversations(self, limit: int = 100) -> list[dict[str, Any]]:
+    def list_conversations(
+        self, limit: int = 100, archived: bool = False
+    ) -> list[dict[str, Any]]:
         with self._session() as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM conversations
+                WHERE is_archived = ?
                 ORDER BY updated_at DESC, created_at DESC
                 LIMIT ?
                 """,
-                (max(1, min(limit, 500)),),
+                (int(archived), max(1, min(limit, 500))),
             ).fetchall()
         return [self._conversation_dict(row) for row in rows]
+
+    def set_archived(
+        self, conversation_id: str, archived: bool
+    ) -> dict[str, Any] | None:
+        with self._session() as connection:
+            connection.execute(
+                "UPDATE conversations SET is_archived = ?, updated_at = ? WHERE id = ?",
+                (int(archived), _now(), conversation_id),
+            )
+            row = connection.execute(
+                "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
+            ).fetchone()
+        return self._conversation_dict(row) if row else None
 
     def update_title(self, conversation_id: str, title: str) -> dict[str, Any] | None:
         timestamp = _now()

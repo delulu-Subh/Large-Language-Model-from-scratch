@@ -17,6 +17,7 @@ type Conversation = {
   title: string;
   created_at: string;
   updated_at: string;
+  is_archived: boolean;
 };
 
 type Message = {
@@ -99,6 +100,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [model, setModel] = useState<ModelInfo | null>(null);
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -122,13 +124,15 @@ export default function App() {
 
   const loadConversations = useCallback(async () => {
     try {
-      const response = await fetch("/api/conversations");
+      const response = await fetch(
+        `/api/conversations?archived=${showArchived}`
+      );
       if (!response.ok) throw new Error(await readError(response));
       setConversations(await response.json());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load chat history.");
     }
-  }, []);
+  }, [showArchived]);
 
   const loadModel = useCallback(async () => {
     try {
@@ -145,6 +149,7 @@ export default function App() {
     setActiveId(null);
     setMessages([]);
     setInput("");
+    setShowArchived(false);
     setEditingMessageId(null);
     setError("");
     setSidebarOpen(false);
@@ -512,6 +517,33 @@ export default function App() {
     }
   };
 
+  const archiveConversation = async (conversation: Conversation) => {
+    if (loading) return;
+    const archived = !conversation.is_archived;
+    try {
+      const response = await fetch(
+        `/api/conversations/${conversation.id}/archive`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived })
+        }
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      setConversations((current) =>
+        current.filter((item) => item.id !== conversation.id)
+      );
+      if (archived && activeId === conversation.id) {
+        setActiveId(null);
+        setMessages([]);
+        setInput("");
+        setEditingMessageId(null);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Archive action failed.");
+    }
+  };
+
   const deleteConversation = async (conversation: Conversation) => {
     if (loading) return;
     if (!window.confirm(`Delete "${conversation.title}"?`)) return;
@@ -564,8 +596,20 @@ export default function App() {
         </button>
 
         <div className="history-heading">
-          <span>YOUR WORKSPACE</span>
-          <span className="history-count">{conversations.length}</span>
+          <span>{showArchived ? "ARCHIVED CHATS" : "YOUR WORKSPACE"}</span>
+          <div className="history-heading-actions">
+            <span className="history-count">{conversations.length}</span>
+            <button
+              className="archive-filter"
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setShowArchived((value) => !value);
+              }}
+            >
+              {showArchived ? "Active" : "Archived"}
+            </button>
+          </div>
         </div>
 
         <div className="history-search">
@@ -598,8 +642,30 @@ export default function App() {
                   <span>{conversation.title}</span>
                 </button>
                 <div className="conversation-actions">
-                  <button disabled={loading} onClick={() => void renameConversation(conversation)} aria-label="Rename conversation" title="Rename">···</button>
-                  <button disabled={loading} onClick={() => void deleteConversation(conversation)} aria-label="Delete conversation" title="Delete">×</button>
+                  <button
+                    disabled={loading}
+                    onClick={() => void renameConversation(conversation)}
+                    aria-label="Rename conversation"
+                    title="Rename"
+                  >
+                    ···
+                  </button>
+                  <button
+                    disabled={loading}
+                    onClick={() => void archiveConversation(conversation)}
+                    aria-label={conversation.is_archived ? "Restore conversation" : "Archive conversation"}
+                    title={conversation.is_archived ? "Restore" : "Archive"}
+                  >
+                    {conversation.is_archived ? "↩" : "⇥"}
+                  </button>
+                  <button
+                    disabled={loading}
+                    onClick={() => void deleteConversation(conversation)}
+                    aria-label="Delete conversation"
+                    title="Delete"
+                  >
+                    ×
+                  </button>
                 </div>
               </div>
             ))
