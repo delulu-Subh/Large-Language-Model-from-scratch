@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from model import GPT, GPTConfig
@@ -116,3 +117,73 @@ def test_causal_masks_are_boolean_and_not_persisted_in_state_dict():
 
     assert model.transformer["h"][0].attn.mask.dtype == torch.bool
     assert not any(key.endswith(".attn.mask") for key in model.state_dict())
+
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"vocab_size": 0}, "vocab_size"),
+        ({"block_size": 0}, "block_size"),
+        ({"n_layer": 0}, "n_layer"),
+        ({"n_head": 0}, "n_head"),
+        ({"n_embd": 0}, "n_embd"),
+        ({"n_embd": 7}, "divisible"),
+        ({"dropout": float("nan")}, "dropout"),
+        ({"dropout": float("inf")}, "dropout"),
+        ({"dropout": 1.0}, "dropout"),
+        ({"dropout": -0.1}, "dropout"),
+        ({"bias": 1}, "bias"),
+    ],
+)
+def test_gpt_config_rejects_invalid_architecture_values(overrides, message):
+    values = {
+        "vocab_size": 300,
+        "block_size": 16,
+        "n_layer": 1,
+        "n_head": 2,
+        "n_embd": 8,
+        "dropout": 0.0,
+        "bias": True,
+    }
+    values.update(overrides)
+    with pytest.raises(ValueError, match=message):
+        GPTConfig(**values)
+
+
+@pytest.mark.parametrize(
+    ("tokens", "error_type", "message"),
+    [
+        (torch.ones(8, dtype=torch.long), ValueError, "shape"),
+        (torch.ones((1, 0), dtype=torch.long), ValueError, "at least one token"),
+        (torch.ones((1, 17), dtype=torch.long), ValueError, "exceeds block_size"),
+        (torch.ones((1, 8), dtype=torch.float32), TypeError, "integer dtype"),
+        (torch.empty((0, 8), dtype=torch.long), ValueError, "batch item"),
+    ],
+)
+def test_forward_rejects_malformed_input_tensors(tokens, error_type, message):
+    model = tiny_model().eval()
+    with pytest.raises(error_type, match=message):
+        model(tokens)
+
+
+def test_forward_rejects_non_long_targets_before_running_the_model():
+    model = tiny_model()
+    tokens = torch.randint(0, 300, (2, 8))
+    targets = torch.randint(0, 300, (2, 8), dtype=torch.int32)
+
+    with pytest.raises(TypeError, match="torch.long"):
+        model(tokens, targets=targets)
+
+
+def test_forward_supports_non_contiguous_input_and_target_tensors():
+    model = tiny_model()
+    tokens = torch.randint(0, 300, (2, 16))[:, ::2]
+    targets = torch.randint(0, 300, (2, 16))[:, ::2]
+
+    assert not tokens.is_contiguous()
+    assert not targets.is_contiguous()
+    logits, loss = model(tokens, targets=targets)
+
+    assert logits.shape == (2, 8, 300)
+    assert loss is not None and torch.isfinite(loss)

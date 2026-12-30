@@ -27,6 +27,7 @@ Usage:
 """
 
 import math
+from numbers import Integral, Real
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
@@ -58,6 +59,41 @@ class GPTConfig:
     n_embd     : int   = 384      # embedding size  (384 / 6 heads = 64 per head)
     dropout    : float = 0.1
     bias       : bool  = True
+
+    def __post_init__(self) -> None:
+        """Reject invalid architecture values before PyTorch builds layers."""
+        positive_dimensions = (
+            "vocab_size",
+            "block_size",
+            "n_layer",
+            "n_head",
+            "n_embd",
+        )
+        for name in positive_dimensions:
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, Integral)
+                or value < 1
+            ):
+                raise ValueError(f"{name} must be a positive integer")
+
+        if self.n_embd % self.n_head != 0:
+            raise ValueError(
+                f"n_embd ({self.n_embd}) must be divisible by n_head "
+                f"({self.n_head})"
+            )
+
+        if (
+            isinstance(self.dropout, bool)
+            or not isinstance(self.dropout, Real)
+            or not math.isfinite(float(self.dropout))
+            or not 0.0 <= float(self.dropout) < 1.0
+        ):
+            raise ValueError("dropout must be finite and in the interval [0, 1)")
+
+        if not isinstance(self.bias, bool):
+            raise ValueError("bias must be a boolean")
 
 
 # ---------------------------------------------------------------------------
@@ -334,11 +370,44 @@ class GPT(nn.Module):
             if idx     = [A, B, C, D]
             targets    = [B, C, D, E]   (what the model should predict at each step)
         """
-        device = idx.device
-        B, T = idx.shape
+        if not isinstance(idx, torch.Tensor):
+            raise TypeError("idx must be a torch.Tensor")
+        if idx.ndim != 2:
+            raise ValueError(
+                f"idx must have shape (batch, sequence), got {tuple(idx.shape)}"
+            )
+        if idx.dtype not in (torch.int32, torch.int64):
+            raise TypeError("idx must use an integer dtype (torch.int32 or torch.int64)")
 
-        assert T <= self.config.block_size, \
-            f"Sequence length {T} exceeds block_size {self.config.block_size}"
+        B, T = idx.shape
+        if B < 1:
+            raise ValueError("idx must contain at least one batch item")
+        if T < 1:
+            raise ValueError("idx must contain at least one token")
+        if T > self.config.block_size:
+            raise ValueError(
+                f"Sequence length {T} exceeds block_size {self.config.block_size}"
+            )
+
+        if targets is not None:
+            if not isinstance(targets, torch.Tensor):
+                raise TypeError("targets must be a torch.Tensor")
+            if targets.shape != idx.shape:
+                raise ValueError(
+                    f"targets shape {tuple(targets.shape)} must match input "
+                    f"shape {tuple(idx.shape)}"
+                )
+            if targets.dtype != torch.long:
+                raise TypeError("targets must use torch.long dtype")
+            if targets.device != idx.device:
+                raise ValueError("targets and idx must be on the same device")
+            if not torch.any(targets != -100):
+                raise ValueError(
+                    "targets contain no supervised positions; at least one "
+                    "label must differ from the ignore index -100"
+                )
+
+        device = idx.device
 
         # ── Embeddings ────────────────────────────────────────────────
         # Position indices: [0, 1, 2, ..., T-1]
@@ -358,21 +427,10 @@ class GPT(nn.Module):
         # ── LM head: project to vocabulary ───────────────────────────
         if targets is not None:
             # Training: compute logits for every position and calculate loss.
-            if targets.shape != idx.shape:
-                raise ValueError(
-                    f"targets shape {tuple(targets.shape)} must match input "
-                    f"shape {tuple(idx.shape)}"
-                )
-            if not torch.any(targets != -100):
-                raise ValueError(
-                    "targets contain no supervised positions; at least one "
-                    "label must differ from the ignore index -100"
-                )
-
             logits = self.lm_head(x)                    # (B, T, vocab_size)
             loss = F.cross_entropy(
-                logits.view(-1, logits.size(-1)),        # (B*T, vocab_size)
-                targets.view(-1),                        # (B*T,)
+                logits.reshape(-1, logits.size(-1)),     # (B*T, vocab_size)
+                targets.reshape(-1),                     # (B*T,)
                 ignore_index=-100,
             )
         else:
