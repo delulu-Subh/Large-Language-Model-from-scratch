@@ -223,6 +223,11 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
     for name, value in overrides.items():
         monkeypatch.setattr(train, name, value)
 
+    numpy_rng_state = np.random.get_state()
+    torch_rng_state = torch.get_rng_state()
+    cuda_rng_states = (
+        torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    )
     try:
         train.train(resume=False)
 
@@ -238,3 +243,7 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         assert train_bin.is_file() and val_bin.is_file()
     finally:
         train.clear_batch_cache()
+        np.random.set_state(numpy_rng_state)
+        torch.set_rng_state(torch_rng_state)
+        if cuda_rng_states is not None:
+            torch.cuda.set_rng_state_all(cuda_rng_states)
