@@ -173,6 +173,7 @@ def test_config_rejects_invalid_optimizer_and_generation_settings():
     parser = build_arg_parser()
     invalid_cases = [
         (["--weight_decay", "-0.1"], "weight_decay"),
+        (["--seed", "-1"], "seed must be non-negative"),
         (["--beta1", "1.0"], "beta1 and beta2"),
         (["--beta2", "-0.01"], "beta1 and beta2"),
         (["--top_k", "-1"], "top_k"),
@@ -354,6 +355,7 @@ def test_config_rejects_negative_clipping_and_negative_temperature():
     with pytest.raises(ValueError, match="temperature.*cannot be negative"):
         config.validate()
 
+
 def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng():
     import numpy as np
 
@@ -371,6 +373,26 @@ def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng():
 
         assert np.random.randint(0, 2**31, size=8).tolist() == expected_numpy
         assert torch.randint(0, 2**31, (8,)).tolist() == expected_torch
+    finally:
+        np.random.set_state(original_numpy_state)
+        torch.set_rng_state(original_torch_state)
+
+def test_positive_pretraining_seed_reinitializes_numpy_and_torch_rng():
+    import numpy as np
+
+    original_numpy_state = np.random.get_state()
+    original_torch_state = torch.get_rng_state()
+    try:
+        train.seed_training_rng(419)
+        expected_numpy = np.random.randint(0, 2**31, size=8).tolist()
+        expected_torch = torch.randint(0, 2**31, (8,)).tolist()
+
+        train.seed_training_rng(419)
+        actual_numpy = np.random.randint(0, 2**31, size=8).tolist()
+        actual_torch = torch.randint(0, 2**31, (8,)).tolist()
+
+        assert actual_numpy == expected_numpy
+        assert actual_torch == expected_torch
     finally:
         np.random.set_state(original_numpy_state)
         torch.set_rng_state(original_torch_state)

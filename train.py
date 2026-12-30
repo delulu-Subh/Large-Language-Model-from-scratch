@@ -473,6 +473,8 @@ def seed_training_rng(seed: int) -> None:
 
     A seed of zero is the documented opt-out: preserve the process RNG state.
     """
+    if seed < 0:
+        raise ValueError("seed must be non-negative")
     if seed == 0:
         return
     np.random.seed(seed)

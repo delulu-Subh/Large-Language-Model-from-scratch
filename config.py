@@ -226,6 +226,9 @@ class Config:
         if not (0.0 < t.val_split < 1.0):
             raise ValueError(f"val_split ({t.val_split}) must be between 0 and 1.")
 
+        if t.seed < 0:
+            raise ValueError("seed must be non-negative; use 0 to disable")
+
         if self.generate.max_new_tokens < 1:
             raise ValueError("max_new_tokens must be positive")
         if self.generate.top_k < 0:
