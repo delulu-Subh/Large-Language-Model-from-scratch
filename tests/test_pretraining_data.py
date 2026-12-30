@@ -458,7 +458,7 @@ def test_overlapping_eval_and_save_intervals_still_save_worse_checkpoint(
 
     validation_losses = iter([0.5, 0.8, 0.7, 0.9])
     saved_checkpoints = []
-    original_capture_rng_state = train.capture_rng_state
+
 
     def fake_estimate_loss(model, device):
         # Consume random values to model the batch draws performed by validation.
