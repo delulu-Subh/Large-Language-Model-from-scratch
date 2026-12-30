@@ -276,6 +276,12 @@ def run_chat(args: argparse.Namespace) -> None:
         "Tokenizer fingerprint: "
         + ("verified" if fingerprint_verified else "legacy / unverified")
     )
+    training = checkpoint.get("training") or {}
+    if not isinstance(training, dict) or training.get("method") != "assistant_only_sft":
+        print(
+            "WARNING: This is not marked as instruction fine-tuned. "
+            "Expect raw or incoherent text until assistant-only SFT is completed."
+        )
     print("Commands: /reset, /exit")
     print("No hosted LLM API is used. Response quality depends on model training.\n")
 
