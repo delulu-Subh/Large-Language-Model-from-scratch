@@ -155,6 +155,7 @@ export default function App() {
     setActiveId(null);
     setMessages([]);
     setInput("");
+    setSearch("");
     setShowArchived(false);
     setEditingMessageId(null);
     setError("");
@@ -274,8 +275,11 @@ export default function App() {
 
     let conversationId = activeId;
     const editId = editingMessageId;
-    const createdInArchivedView = !activeId && !editId && showArchived;
-    if (createdInArchivedView) setShowArchived(false);
+    const createdNewConversation = !activeId && !editId;
+    if (createdNewConversation) {
+      setSearch("");
+      if (showArchived) setShowArchived(false);
+    }
     const assistantId = newId();
     setEditingMessageId(null);
 
@@ -390,10 +394,10 @@ export default function App() {
     } finally {
       abortRef.current = null;
       setLoading(false);
-      if (createdInArchivedView) {
+      if (createdNewConversation) {
         const requestId = ++conversationListRequestRef.current;
         try {
-          const listResponse = await fetch("/api/conversations?archived=false");
+          const listResponse = await fetch("/api/conversations?archived=false&search=");
           if (listResponse.ok) {
             const rows: Conversation[] = await listResponse.json();
             if (requestId === conversationListRequestRef.current) {
