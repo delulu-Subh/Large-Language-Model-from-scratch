@@ -182,6 +182,12 @@ class Config:
             raise ValueError("dropout must be in the interval [0, 1)")
         if t.batch_size < 1 or t.max_iters < 1:
             raise ValueError("batch_size and max_iters must be positive")
+        if t.weight_decay < 0:
+            raise ValueError("weight_decay cannot be negative")
+        if t.grad_clip <= 0:
+            raise ValueError("grad_clip must be positive")
+        if not 0.0 <= t.beta1 < 1.0 or not 0.0 <= t.beta2 < 1.0:
+            raise ValueError("AdamW beta1 and beta2 must be in [0, 1)")
         if t.warmup_iters < 0 or t.lr_decay_iters < 1:
             raise ValueError("warmup_iters must be non-negative and lr_decay_iters positive")
         if t.eval_interval < 1 or t.save_interval < 1 or t.eval_iters < 1 or t.log_interval < 1:
@@ -207,6 +213,10 @@ class Config:
         if not (0.0 < t.val_split < 1.0):
             raise ValueError(f"val_split ({t.val_split}) must be between 0 and 1.")
 
+        if self.generate.max_new_tokens < 1:
+            raise ValueError("max_new_tokens must be positive")
+        if self.generate.top_k < 0:
+            raise ValueError("top_k must be zero (disabled) or positive")
         if self.generate.temperature <= 0:
             raise ValueError(
                 f"temperature ({self.generate.temperature}) must be > 0. "

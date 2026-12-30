@@ -167,3 +167,18 @@ def test_config_rejects_invalid_cosine_decay_interval():
     ])
     with pytest.raises(ValueError, match="lr_decay_iters"):
         get_config(args)
+
+
+def test_config_rejects_invalid_optimizer_and_generation_settings():
+    parser = build_arg_parser()
+    invalid_cases = [
+        (["--weight_decay", "-0.1"], "weight_decay"),
+        (["--grad_clip", "0"], "grad_clip"),
+        (["--beta1", "1.0"], "beta1 and beta2"),
+        (["--beta2", "-0.01"], "beta1 and beta2"),
+        (["--top_k", "-1"], "top_k"),
+        (["--max_new_tokens", "0"], "max_new_tokens"),
+    ]
+    for arguments, expected_error in invalid_cases:
+        with pytest.raises(ValueError, match=expected_error):
+            get_config(parser.parse_args(arguments))
