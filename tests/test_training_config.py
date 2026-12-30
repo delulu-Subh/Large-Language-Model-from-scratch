@@ -278,6 +278,67 @@ def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences():
     assert actual_torch == expected_torch
 
 
+def test_restore_rng_state_warns_when_saved_mps_state_cannot_be_restored(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        torch,
+        "mps",
+        SimpleNamespace(
+            get_rng_state=lambda: torch.tensor([1], dtype=torch.uint8),
+            set_rng_state=lambda _state: pytest.fail(
+                "MPS state must not be restored when MPS is unavailable"
+            ),
+        ),
+        raising=False,
+    )
+    backend_settings = getattr(torch.backends, "mps", None)
+    if backend_settings is None:
+        monkeypatch.setattr(
+            torch.backends,
+            "mps",
+            SimpleNamespace(is_available=lambda: False),
+            raising=False,
+        )
+    else:
+        monkeypatch.setattr(backend_settings, "is_available", lambda: False)
+
+    state = train.capture_rng_state()
+    state["torch_mps"] = torch.tensor([1, 2, 3], dtype=torch.uint8)
+    with pytest.warns(RuntimeWarning, match="Saved MPS RNG state could not be restored"):
+        assert train.restore_rng_state(state) is True
+
+
+def test_restore_rng_state_warns_when_cuda_device_count_differs(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(
+        torch.cuda,
+        "set_rng_state_all",
+        lambda _states: pytest.fail("Mismatched CUDA states must not be restored"),
+    )
+
+    state = {
+        "numpy": {
+            "bit_generator": "MT19937",
+            "keys": np.random.get_state()[1].astype(np.uint32).tolist(),
+            "position": int(np.random.get_state()[2]),
+            "has_gauss": int(np.random.get_state()[3]),
+            "cached_gaussian": float(np.random.get_state()[4]),
+        },
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": [
+            torch.tensor([1], dtype=torch.uint8),
+            torch.tensor([2], dtype=torch.uint8),
+        ],
+        "torch_mps": None,
+    }
+    with pytest.warns(RuntimeWarning, match="Saved CUDA RNG state could not be restored"):
+        assert train.restore_rng_state(state) is True
+
+
 def test_legacy_checkpoint_without_rng_state_is_recognized():
     assert train.restore_rng_state(None) is False
     assert train.restore_rng_state({}) is False

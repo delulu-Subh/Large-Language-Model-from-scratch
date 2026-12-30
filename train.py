@@ -5,6 +5,7 @@ train.py - Training Loop for the GPT Language Model
 import os
 import math
 import time
+import warnings
 import argparse
 import hashlib
 import json
@@ -550,18 +551,34 @@ def restore_rng_state(state: dict | None) -> bool:
         torch.set_rng_state(cpu_state.cpu())
 
     cuda_states = state.get("torch_cuda")
-    if (
-        torch.cuda.is_available()
-        and isinstance(cuda_states, list)
-        and len(cuda_states) == torch.cuda.device_count()
-        and all(isinstance(item, torch.Tensor) for item in cuda_states)
-    ):
-        torch.cuda.set_rng_state_all([item.cpu() for item in cuda_states])
+    if isinstance(cuda_states, list) and cuda_states:
+        if (
+            torch.cuda.is_available()
+            and len(cuda_states) == torch.cuda.device_count()
+            and all(isinstance(item, torch.Tensor) for item in cuda_states)
+        ):
+            torch.cuda.set_rng_state_all([item.cpu() for item in cuda_states])
+        else:
+            warnings.warn(
+                "Saved CUDA RNG state could not be restored because CUDA is "
+                "unavailable or the device count differs. Resume will not be "
+                "bit-for-bit reproducible.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     mps_state = state.get("torch_mps")
     mps_backend = _available_mps_rng_backend()
-    if isinstance(mps_state, torch.Tensor) and mps_backend is not None:
-        mps_backend.set_rng_state(mps_state.cpu())
+    if isinstance(mps_state, torch.Tensor):
+        if mps_backend is not None:
+            mps_backend.set_rng_state(mps_state.cpu())
+        else:
+            warnings.warn(
+                "Saved MPS RNG state could not be restored because MPS is "
+                "unavailable. Resume will not be bit-for-bit reproducible.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     return True
 
