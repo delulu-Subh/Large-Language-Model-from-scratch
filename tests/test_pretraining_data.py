@@ -1,17 +1,9 @@
 import json
 
-import numpy as np
 import pytest
 import torch
 
 import train
-
-
-def make_toy_tokenizer(path):
-    from tokenizer import BPETokenizer
-    tokenizer = BPETokenizer()
-    tokenizer.train(("the quick brown fox jumps over the lazy dog. " * 20), vocab_size=280)
-    tokenizer.save(str(path))
 
 
 def configure_paths(monkeypatch, tmp_path):

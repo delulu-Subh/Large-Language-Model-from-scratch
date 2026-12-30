@@ -7,7 +7,6 @@ import math
 import time
 import argparse
 import json
-import shutil
 from dataclasses import asdict
 import numpy as np
 import torch

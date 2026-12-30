@@ -47,7 +47,10 @@ class AssistantOnlySFTDataset(Dataset):
 
             # Each block predicts the next token. The target mask is shifted
             # with the token IDs so the label belongs to the predicted token.
-            for start in range(0, len(token_ids) - 1, block_size):
+            # Half-window overlap gives later answer chunks more preceding
+            # dialogue context instead of beginning every block cold.
+            stride = max(1, block_size // 2)
+            for start in range(0, len(token_ids) - 1, stride):
                 stop = min(start + block_size + 1, len(token_ids))
                 input_ids = token_ids[start : stop - 1]
                 target_ids = token_ids[start + 1 : stop]

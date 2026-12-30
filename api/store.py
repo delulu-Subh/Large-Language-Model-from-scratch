@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,21 @@ class SQLiteConversationStore:
         connection.execute("PRAGMA busy_timeout = 30000")
         return connection
 
+    @contextmanager
+    def _session(self):
+        """Yield a connection and always commit/rollback and close it."""
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def initialize(self) -> None:
-        with self._connect() as connection:
+        with self._session() as connection:
             if self.database_path != ":memory:":
                 connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
@@ -84,7 +98,7 @@ class SQLiteConversationStore:
     def create_conversation(self, title: str = "New chat") -> dict[str, Any]:
         conversation_id = str(uuid.uuid4())
         timestamp = _now()
-        with self._connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 """
                 INSERT INTO conversations (id, title, created_at, updated_at)
@@ -98,14 +112,14 @@ class SQLiteConversationStore:
         return self._conversation_dict(row)
 
     def get_conversation(self, conversation_id: str) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with self._session() as connection:
             row = connection.execute(
                 "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
             ).fetchone()
         return self._conversation_dict(row) if row else None
 
     def list_conversations(self, limit: int = 100) -> list[dict[str, Any]]:
-        with self._connect() as connection:
+        with self._session() as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM conversations
@@ -118,7 +132,7 @@ class SQLiteConversationStore:
 
     def update_title(self, conversation_id: str, title: str) -> dict[str, Any] | None:
         timestamp = _now()
-        with self._connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
                 (title.strip(), timestamp, conversation_id),
@@ -132,7 +146,7 @@ class SQLiteConversationStore:
         self, conversation_id: str, content: str
     ) -> None:
         title = " ".join(content.split())[:60] or "New chat"
-        with self._connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 """
                 UPDATE conversations
@@ -143,11 +157,12 @@ class SQLiteConversationStore:
             )
 
     def delete_conversation(self, conversation_id: str) -> bool:
-        with self._connect() as connection:
+        with self._session() as connection:
             cursor = connection.execute(
                 "DELETE FROM conversations WHERE id = ?", (conversation_id,)
             )
-        return cursor.rowcount > 0
+            deleted = cursor.rowcount > 0
+        return deleted
 
     def add_message(
         self, conversation_id: str, role: str, content: str
@@ -156,7 +171,7 @@ class SQLiteConversationStore:
             raise ValueError("Only user and assistant messages can be persisted")
         message_id = str(uuid.uuid4())
         timestamp = _now()
-        with self._connect() as connection:
+        with self._session() as connection:
             exists = connection.execute(
                 "SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)
             ).fetchone()
@@ -180,7 +195,7 @@ class SQLiteConversationStore:
         return self._message_dict(row)
 
     def list_messages(self, conversation_id: str) -> list[dict[str, Any]]:
-        with self._connect() as connection:
+        with self._session() as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM messages

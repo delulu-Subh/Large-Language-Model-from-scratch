@@ -128,7 +128,7 @@ def generate_text(
     max_tokens  : int   = MAX_NEW_TOKENS,
     temperature : float = TEMPERATURE,
     top_k       : int   = TOP_K,
-) -> str:
+) -> tuple[str, str]:
     """
     Generate text given a prompt string.
 

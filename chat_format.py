@@ -37,6 +37,7 @@ def validate_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, s
         raise ValueError("at least one message is required")
 
     normalized: list[dict[str, str]] = []
+    expected_role = "user"
     for index, message in enumerate(messages):
         if not isinstance(message, Mapping):
             raise TypeError(f"message {index} must be an object")
@@ -51,6 +52,14 @@ def validate_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, s
             raise TypeError(f"message {index} content must be a string")
         if role == "system" and index != 0:
             raise ValueError("a system message is only allowed as the first message")
+        if role == "system":
+            normalized.append({"role": role, "content": content})
+            continue
+        if role != expected_role:
+            raise ValueError(
+                f"message {index} expected role {expected_role!r}, got {role!r}"
+            )
+        expected_role = "assistant" if role == "user" else "user"
         normalized.append({"role": role, "content": content})
     return normalized
 
