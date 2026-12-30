@@ -415,3 +415,43 @@ def test_positive_pretraining_seed_reinitializes_numpy_and_torch_rng():
         torch.set_rng_state(original_torch_state)
         if original_cuda_states is not None:
             torch.cuda.set_rng_state_all(original_cuda_states)
+
+
+
+def test_config_save_load_round_trip_preserves_valid_settings(tmp_path):
+    from config import Config
+
+    original = Config()
+    original.model.n_layer = 3
+    original.train.max_iters = 500
+    original.train.warmup_iters = 20
+    original.train.lr_decay_iters = 500
+    original.paths.checkpoint = "artifacts/custom.pt"
+
+    path = tmp_path / "config.json"
+    original.save(str(path))
+    loaded = Config.load(str(path))
+
+    assert loaded.to_dict() == original.to_dict()
+
+
+def test_config_from_dict_rejects_invalid_training_values():
+    from config import Config
+
+    document = Config().to_dict()
+    document["train"]["lr"] = -0.01
+
+    with pytest.raises(ValueError, match="Invalid configuration document.*learning rates"):
+        Config.from_dict(document)
+
+
+def test_config_from_dict_rejects_missing_sections_and_non_objects():
+    from config import Config
+
+    with pytest.raises(ValueError, match="JSON object"):
+        Config.from_dict([])
+
+    document = Config().to_dict()
+    del document["model"]
+    with pytest.raises(ValueError, match="Invalid configuration document.*model"):
+        Config.from_dict(document)

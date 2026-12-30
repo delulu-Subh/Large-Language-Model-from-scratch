@@ -261,13 +261,21 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Config":
-        """Reconstruct a Config from a plain dictionary (e.g. loaded from JSON)."""
-        cfg          = cls()
-        cfg.preset   = d.get("preset", "custom")
-        cfg.model    = ModelConfig(**d["model"])
-        cfg.train    = TrainConfig(**d["train"])
-        cfg.generate = GenerateConfig(**d["generate"])
-        cfg.paths    = PathConfig(**d["paths"])
+        """Reconstruct and validate a Config from a plain dictionary."""
+        if not isinstance(d, dict):
+            raise ValueError("Configuration document must be a JSON object")
+
+        try:
+            cfg = cls(
+                preset=d.get("preset", "custom"),
+                model=ModelConfig(**d["model"]),
+                train=TrainConfig(**d["train"]),
+                generate=GenerateConfig(**d["generate"]),
+                paths=PathConfig(**d["paths"]),
+            )
+            cfg.validate()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid configuration document: {exc}") from exc
         return cfg
 
     @classmethod
