@@ -8,6 +8,7 @@ venv/
 data/input.txt
 data/*.bin
 data/sft/*.jsonl
+data/evaluation/*.jsonl
 artifacts/
 train_log.txt
 
