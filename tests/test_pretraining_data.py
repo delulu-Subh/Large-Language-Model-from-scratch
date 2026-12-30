@@ -340,6 +340,91 @@ def test_mps_rng_state_is_portable_to_cpu_only_runtime(monkeypatch):
     assert train.restore_rng_state(state) is True
 
 
+def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
+    monkeypatch, tmp_path
+):
+    _source, _tokenizer, _train_bin, _val_bin, _manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    checkpoint_path = tmp_path / "periodic-checkpoint.pt"
+
+    evaluation_rng_states = []
+    checkpoint_rng_states = {}
+    original_estimate_loss = train.estimate_loss
+
+    def capture_evaluation_state(model, device):
+        losses = original_estimate_loss(model, device)
+        evaluation_rng_states.append(train.capture_rng_state())
+        return losses
+
+    def capture_saved_checkpoint(model, optimizer, step, val_loss, rng_state=None):
+        checkpoint_rng_states[step] = rng_state
+
+    monkeypatch.setattr(train, "estimate_loss", capture_evaluation_state)
+    monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+
+    overrides = {
+        "CHECKPOINT_PATH": str(checkpoint_path),
+        "BLOCK_SIZE": 16,
+        "N_LAYER": 1,
+        "N_HEAD": 2,
+        "N_EMBD": 8,
+        "DROPOUT": 0.0,
+        "BIAS": True,
+        "BATCH_SIZE": 2,
+        "MAX_ITERS": 3,
+        "LEARNING_RATE": 1e-3,
+        "WEIGHT_DECAY": 0.01,
+        "BETA1": 0.9,
+        "BETA2": 0.95,
+        "GRAD_CLIP": 1.0,
+        "WARMUP_ITERS": 0,
+        "LR_DECAY_ITERS": 3,
+        "MIN_LR": 1e-5,
+        "EVAL_INTERVAL": 2,
+        "SAVE_INTERVAL": 1,
+        "EVAL_ITERS": 1,
+        "LOG_INTERVAL": 1,
+        "SEED": 123,
+        "DEVICE": "cpu",
+        "ACTIVE_CONFIG": None,
+    }
+    for name, value in overrides.items():
+        monkeypatch.setattr(train, name, value)
+
+    numpy_rng_state = np.random.get_state()
+    torch_rng_state = torch.get_rng_state()
+    cuda_rng_states = (
+        torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    )
+    try:
+        train.train(resume=False)
+
+        # Evaluations occur at steps 0, 1 (periodic save), 2, then final.
+        assert len(evaluation_rng_states) == 4
+        assert 1 in checkpoint_rng_states
+        saved_state = checkpoint_rng_states[1]
+        post_validation_state = evaluation_rng_states[1]
+
+        assert saved_state["numpy"] == post_validation_state["numpy"]
+        assert torch.equal(
+            saved_state["torch_cpu"],
+            post_validation_state["torch_cpu"],
+        )
+        assert saved_state["torch_cuda"] == post_validation_state["torch_cuda"]
+        if saved_state.get("torch_mps") is not None:
+            assert torch.equal(
+                saved_state["torch_mps"],
+                post_validation_state["torch_mps"],
+            )
+    finally:
+        train.clear_batch_cache()
+        np.random.set_state(numpy_rng_state)
+        torch.set_rng_state(torch_rng_state)
+        if cuda_rng_states is not None:
+            torch.cuda.set_rng_state_all(cuda_rng_states)
+
+
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
     _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
         monkeypatch, tmp_path
