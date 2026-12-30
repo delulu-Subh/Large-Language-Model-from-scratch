@@ -110,6 +110,7 @@ class CausalSelfAttention(nn.Module):
         # A lower-triangular matrix of ones.  Position (i, j) is 1
         # if j <= i (i.e. token j is in the past of token i).
         # Keep it as a runtime buffer so it follows .to(device) without being
+        # redundantly serialized into every model checkpoint.
         self.register_buffer(
             "mask",
             torch.tril(

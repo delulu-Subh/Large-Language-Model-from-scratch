@@ -90,6 +90,7 @@ def test_rejects_corrupted_legacy_attention_mask(tmp_path):
     with pytest.raises(ValueError, match="does not match the model context"):
         load_model_checkpoint(path, "cpu")
 
+
 def test_loads_legacy_checkpoint_end_to_end(tmp_path):
     config = GPTConfig(
         vocab_size=256,

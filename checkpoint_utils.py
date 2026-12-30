@@ -17,7 +17,6 @@ import torch
 from model import GPT, GPTConfig
 
 
-
 def sha256_file(path: str | Path, chunk_size: int = 1024 * 1024) -> str:
     """Return a streaming SHA-256 digest for a model artifact."""
     digest = hashlib.sha256()
