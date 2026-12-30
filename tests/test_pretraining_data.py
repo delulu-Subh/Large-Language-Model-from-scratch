@@ -351,7 +351,11 @@ def test_mps_rng_state_is_portable_to_cpu_only_runtime(monkeypatch):
         "torch_cuda": [],
         "torch_mps": expected_state,
     }
-    assert train.restore_rng_state(state) is True
+    with pytest.warns(
+        RuntimeWarning,
+        match="Saved MPS RNG state could not be restored",
+    ):
+        assert train.restore_rng_state(state) is True
 
 
 def test_periodic_non_boundary_checkpoint_saves_pre_validation_rng(
