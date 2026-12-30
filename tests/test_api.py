@@ -336,3 +336,50 @@ def test_rename_and_delete_reject_active_conversation_generation(tmp_path):
         assert client.get(f"/api/conversations/{conversation_id}").status_code == 200
 
         app.state.busy_conversations.remove(conversation_id)
+
+
+def test_per_request_system_prompt_overrides_runtime_default(tmp_path):
+    class CapturingRuntime(FakeRuntime):
+        def __init__(self):
+            self.last_messages = None
+
+        def stream_reply(self, messages, **settings):
+            self.last_messages = messages
+            yield "Local response."
+
+    runtime = CapturingRuntime()
+    app = create_app(
+        runtime=runtime,
+        db_path=tmp_path / "custom-system-prompt.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={
+                "content": "Explain recursion.",
+                "system_prompt": "Answer as a concise programming tutor.",
+            },
+        )
+        assert response.status_code == 200
+        assert runtime.last_messages[0] == {
+            "role": "system",
+            "content": "Answer as a concise programming tutor.",
+        }
+
+
+def test_system_prompt_length_is_bounded(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "long-system-prompt.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={
+                "content": "Hello",
+                "system_prompt": "x" * 4001,
+            },
+        )
+        assert response.status_code == 422

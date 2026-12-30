@@ -45,6 +45,7 @@ type ModelInfo = {
 };
 
 type GenerationSettings = {
+  system_prompt: string;
   temperature: number;
   top_k: number;
   top_p: number;
@@ -52,6 +53,7 @@ type GenerationSettings = {
 };
 
 const DEFAULT_SETTINGS: GenerationSettings = {
+  system_prompt: "You are MiniGPT, a concise and careful conversational assistant. Answer using the information you know. If you are uncertain, say so. Do not invent facts, sources, or capabilities.",
   temperature: 0.7,
   top_k: 40,
   top_p: 0.9,
@@ -656,6 +658,23 @@ export default function App() {
                   <span>Sampling controls for this session</span>
                 </div>
                 <button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings">×</button>
+              </div>
+              <div className="system-prompt-control">
+                <div className="system-prompt-heading">
+                  <label htmlFor="system-prompt">System instructions</label>
+                  <span>{settings.system_prompt.length}/4000</span>
+                </div>
+                <textarea
+                  id="system-prompt"
+                  rows={4}
+                  maxLength={4000}
+                  value={settings.system_prompt}
+                  onChange={(event) => setSettings((value) => ({
+                    ...value,
+                    system_prompt: event.target.value
+                  }))}
+                  placeholder="Set the assistant's role, style, and response rules."
+                />
               </div>
               <label className="setting-row">
                 <span>Temperature <b>{settings.temperature.toFixed(2)}</b></span>

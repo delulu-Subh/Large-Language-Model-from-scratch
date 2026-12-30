@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from api.runtime import MiniGPTRuntime
 from api.store import SQLiteConversationStore
+from chat_format import DEFAULT_SYSTEM_PROMPT
 
 logger = logging.getLogger("minigpt.api")
 
@@ -26,6 +27,7 @@ class RenameConversationRequest(BaseModel):
 
 
 class GenerationSettings(BaseModel):
+    system_prompt: str | None = Field(default=None, max_length=4000)
     temperature: float = Field(default=0.7, gt=0.0, le=2.0)
     top_k: int = Field(default=40, ge=0, le=10_000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
@@ -38,6 +40,14 @@ class ChatRequest(GenerationSettings):
 
 class EditMessageRequest(GenerationSettings):
     content: str = Field(min_length=1, max_length=12_000)
+
+
+
+def _resolve_system_prompt(runtime: Any, requested: str | None) -> str:
+    """Use the per-request instruction when supplied, otherwise the runtime default."""
+    if requested is not None and requested.strip():
+        return requested.strip()
+    return getattr(runtime, "system_prompt", DEFAULT_SYSTEM_PROMPT)
 
 
 def _sse(event: str, payload: dict[str, Any]) -> str:
@@ -289,9 +299,8 @@ def create_app(
             if not previous_messages:
                 store.update_title_from_first_message(conversation_id, content)
 
-            system_prompt = getattr(
-                active, "system_prompt",
-                "You are MiniGPT, a concise and careful conversational assistant.",
+            system_prompt = _resolve_system_prompt(
+                active, request.system_prompt
             )
             history = [
                 {"role": "system", "content": system_prompt},
@@ -343,9 +352,8 @@ def create_app(
                     detail="User message not found in this conversation",
                 )
 
-            system_prompt = getattr(
-                active, "system_prompt",
-                "You are MiniGPT, a concise and careful conversational assistant.",
+            system_prompt = _resolve_system_prompt(
+                active, request.system_prompt
             )
             history = [
                 {"role": "system", "content": system_prompt},
@@ -397,9 +405,8 @@ def create_app(
                     detail="The previous assistant response could not be removed",
                 )
 
-            system_prompt = getattr(
-                active, "system_prompt",
-                "You are MiniGPT, a concise and careful conversational assistant.",
+            system_prompt = _resolve_system_prompt(
+                active, request.system_prompt
             )
             history = [
                 {"role": "system", "content": system_prompt},
