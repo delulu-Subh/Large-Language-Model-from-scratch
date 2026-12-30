@@ -658,8 +658,8 @@ def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, mo
 
 
 def test_validation_checkpoint_repeats_same_rng_draws_before_next_train_batch(
-    tmp_path, monkeypatch
-, preserve_global_rng_state):
+    tmp_path, monkeypatch, preserve_global_rng_state
+):
     import numpy as np
 
     config = GPTConfig(
