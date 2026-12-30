@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import inspect
 import os
 import pickle
@@ -13,6 +15,34 @@ import torch
 
 from model import GPT, GPTConfig
 
+
+
+def sha256_file(path: str | Path, chunk_size: int = 1024 * 1024) -> str:
+    """Return a streaming SHA-256 digest for a model artifact."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        while chunk := handle.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def validate_tokenizer_checkpoint(
+    tokenizer_path: str | Path,
+    checkpoint: dict[str, Any],
+) -> bool:
+    """Verify tokenizer bytes recorded by new checkpoints; accept legacy metadata."""
+    expected = checkpoint.get("tokenizer_sha256")
+    if expected is None:
+        return False
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ValueError("Checkpoint contains an invalid tokenizer SHA-256 fingerprint")
+    actual = sha256_file(tokenizer_path)
+    if not hmac.compare_digest(actual, expected.lower()):
+        raise ValueError(
+            "Tokenizer fingerprint does not match this checkpoint. "
+            "Use the tokenizer file saved with the model."
+        )
+    return True
 
 
 def save_checkpoint_atomic(payload: dict[str, Any], path: str | Path) -> None:

@@ -14,7 +14,13 @@ import torch
 
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
-from checkpoint_utils import read_checkpoint, save_checkpoint_atomic
+from checkpoint_utils import (
+    read_checkpoint,
+    resolve_config,
+    save_checkpoint_atomic,
+    sha256_file,
+    validate_tokenizer_checkpoint,
+)
 from config import Config, build_arg_parser, get_config
 
 
@@ -476,6 +482,8 @@ def save_checkpoint(
         # weights-only loader and do not require unpickling a Python class.
         "config": asdict(model.config),
         "training_config": ACTIVE_CONFIG,
+        "tokenizer": os.path.abspath(TOKENIZER_FILE),
+        "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
     }, CHECKPOINT_PATH)
 
     print(
@@ -491,24 +499,32 @@ def load_checkpoint(
 ) -> tuple[int, float]:
     ckpt = read_checkpoint(CHECKPOINT_PATH, device)
 
-    saved_config = ckpt.get("config")
-    if isinstance(saved_config, dict):
-        current_config = asdict(model.config)
-        mismatches = {
-            key: (saved_config.get(key), current_config.get(key))
-            for key in current_config
-            if saved_config.get(key) != current_config.get(key)
-        }
-        if mismatches:
-            details = ", ".join(
-                f"{key}: checkpoint={saved!r}, requested={current!r}"
-                for key, (saved, current) in mismatches.items()
-            )
-            raise ValueError(
-                "Cannot resume because the requested model architecture differs "
-                f"from the checkpoint ({details}). Use a matching config or start "
-                "a new training run."
-            )
+    saved_config = resolve_config(ckpt.get("config"))
+    current_config = asdict(model.config)
+    saved_config_dict = asdict(saved_config)
+    mismatches = {
+        key: (saved_config_dict.get(key), current_config.get(key))
+        for key in current_config
+        if saved_config_dict.get(key) != current_config.get(key)
+    }
+    if mismatches:
+        details = ", ".join(
+            f"{key}: checkpoint={saved!r}, requested={current!r}"
+            for key, (saved, current) in mismatches.items()
+        )
+        raise ValueError(
+            "Cannot resume because the requested model architecture differs "
+            f"from the checkpoint ({details}). Use a matching config or start "
+            "a new training run."
+        )
+
+    if ckpt.get("tokenizer_sha256") is not None:
+        validate_tokenizer_checkpoint(TOKENIZER_FILE, ckpt)
+    else:
+        print(
+            "Warning: this legacy checkpoint has no tokenizer fingerprint; "
+            "only the vocabulary-size check can be performed."
+        )
 
     model.load_state_dict(ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])

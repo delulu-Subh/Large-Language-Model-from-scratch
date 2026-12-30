@@ -200,7 +200,12 @@ def evaluate(
 def train(args: argparse.Namespace) -> None:
     from dataclasses import asdict
 
-    from checkpoint_utils import load_model_checkpoint, save_checkpoint_atomic
+    from checkpoint_utils import (
+        load_model_checkpoint,
+        save_checkpoint_atomic,
+        sha256_file,
+        validate_tokenizer_checkpoint,
+    )
     from tokenizer import BPETokenizer
 
     random.seed(args.seed)
@@ -215,8 +220,11 @@ def train(args: argparse.Namespace) -> None:
             else "cpu"
         )
     )
-    model, _base_checkpoint = load_model_checkpoint(args.checkpoint, device)
+    model, base_checkpoint = load_model_checkpoint(args.checkpoint, device)
     tokenizer = BPETokenizer.load(args.tokenizer)
+    base_tokenizer_verified = validate_tokenizer_checkpoint(
+        args.tokenizer, base_checkpoint
+    )
 
     if len(tokenizer) != model.config.vocab_size:
         raise ValueError(
@@ -281,7 +289,9 @@ def train(args: argparse.Namespace) -> None:
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "config": asdict(model.config),
-                    "tokenizer": str(Path(args.tokenizer)),
+                    "tokenizer": str(Path(args.tokenizer).resolve()),
+                    "tokenizer_sha256": sha256_file(args.tokenizer),
+                    "base_tokenizer_fingerprint_verified": base_tokenizer_verified,
                     "training": {
                         "method": "assistant_only_sft",
                         "dataset": str(Path(args.dataset)),
