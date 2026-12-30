@@ -1,11 +1,10 @@
 name: MiniGPT CI
 
 on:
+  # Push checks are attached to commits and remain visible on an open PR.
+  # A separate pull_request trigger would duplicate the full matrix for every
+  # feature-branch update without adding coverage.
   push:
-    branches:
-      - main
-      - "feat/**"
-  pull_request:
     branches:
       - main
       - "feat/**"
