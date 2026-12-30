@@ -97,72 +97,146 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def train(self, text: str, vocab_size: int, verbose: bool = False) -> None:
-        """
-        Learn BPE merges from a raw text string.
+        """Learn byte-level BPE merges with incremental adjacent-pair counts.
 
-        Args:
-            text        : the training corpus (any amount of text)
-            vocab_size  : how many tokens you want in total.
-                          Must be > 256 (we always start with 256 base bytes).
-            verbose     : if True, print each merge as it happens
-
-        The method populates self.merges and self.vocab.
+        The merge decisions and tie-breaking match the original full-rescan
+        implementation. Instead of rebuilding every pair count after every
+        merge, this implementation maintains linked token positions and only
+        updates the pairs adjacent to a merged token.
         """
         assert vocab_size > 256, "vocab_size must be greater than 256 (the 256 base bytes)"
 
+        token_ids = list(text.encode("utf-8"))
+        length = len(token_ids)
         self.vocab_size = vocab_size
-
-        # Step 1: Convert the entire text to a flat list of byte values (0-255).
-        #         Every character is broken into its UTF-8 bytes, so this
-        #         works for any language or emoji.
-        ids: list[int] = list(text.encode("utf-8"))
-
-        # Step 2: Bootstrap the vocabulary with the 256 single-byte tokens.
-        #         Token ID n  →  the single byte with value n.
-        self.vocab = {i: bytes([i]) for i in range(256)}
+        self.vocab = {index: bytes([index]) for index in range(256)}
         self.merges = {}
 
-        # How many merge operations do we need?
-        num_merges = vocab_size - 256
-
         if verbose:
-            print(f"Training BPE: {len(ids)} bytes → target vocab_size={vocab_size}")
-            print(f"Will perform {num_merges} merges.\n")
+            print(
+                f"Training BPE: {length} bytes -> target vocab_size={vocab_size}"
+            )
+            print(f"Will perform up to {vocab_size - 256} merges.\n")
 
-        # Step 3: Greedy merge loop
-        for merge_idx in range(num_merges):
+        if length < 2:
+            print("Warning: ran out of pairs to merge early.")
+            print(f"Training complete. Vocabulary size: {len(self.vocab)}")
+            return
 
-            # Count every adjacent pair
-            pair_counts = _get_pair_counts(ids)
+        previous = [index - 1 for index in range(length)]
+        following = [index + 1 for index in range(length)]
+        following[-1] = -1
+        alive = bytearray(b"\x01") * length
 
-            if not pair_counts:
-                # Edge case: very short text, nothing left to merge
-                print("Warning: ran out of pairs to merge early.")
+        pair_positions: dict[tuple[int, int], set[int]] = {}
+        for index in range(length - 1):
+            pair = (token_ids[index], token_ids[index + 1])
+            pair_positions.setdefault(pair, set()).add(index)
+
+        # Priority is highest frequency, then lexicographically highest pair,
+        # matching max(counts, key=lambda p: (counts[p], p)).
+        candidates: list[tuple[int, int, int, int, int]] = [
+            (-len(positions), -pair[0], -pair[1], pair[0], pair[1])
+            for pair, positions in pair_positions.items()
+        ]
+        heapq.heapify(candidates)
+
+        def remove_pair(left: int, right: int, changed: set[tuple[int, int]]) -> None:
+            pair = (token_ids[left], token_ids[right])
+            positions = pair_positions.get(pair)
+            if positions is not None and left in positions:
+                positions.remove(left)
+                changed.add(pair)
+                if not positions:
+                    del pair_positions[pair]
+
+        def add_pair(left: int, right: int, changed: set[tuple[int, int]]) -> None:
+            pair = (token_ids[left], token_ids[right])
+            positions = pair_positions.setdefault(pair, set())
+            if left not in positions:
+                positions.add(left)
+                changed.add(pair)
+
+        for merge_index in range(vocab_size - 256):
+            best_pair = None
+            best_count = 0
+
+            while candidates:
+                neg_count, _neg_a, _neg_b, a, b = heapq.heappop(candidates)
+                positions = pair_positions.get((a, b))
+                if positions and len(positions) == -neg_count:
+                    best_pair = (a, b)
+                    best_count = -neg_count
+                    break
+
+            if best_pair is None:
+                if verbose:
+                    print("Warning: ran out of pairs to merge early.")
                 break
 
-            # Pick the pair with the highest count
-            # (ties broken by the pair value itself, for reproducibility)
-            best_pair = max(pair_counts, key=lambda p: (pair_counts[p], p))
-            best_count = pair_counts[best_pair]
-
-            # The new token ID is simply the next integer after existing vocab
-            new_id = 256 + merge_idx
-
-            # Record the merge rule
+            a, b = best_pair
+            new_id = 256 + merge_index
             self.merges[best_pair] = new_id
+            self.vocab[new_id] = self.vocab[a] + self.vocab[b]
 
-            # The new token's byte representation = concatenation of its two children
-            self.vocab[new_id] = self.vocab[best_pair[0]] + self.vocab[best_pair[1]]
+            # Snapshot positions in left-to-right order. Overlapping matches
+            # are validated against the current linked list, preserving the
+            # original greedy non-overlapping merge behaviour.
+            merge_positions = sorted(pair_positions.get(best_pair, set()))
+            changed_pairs: set[tuple[int, int]] = set()
 
-            # Apply the merge everywhere in our working list
-            ids = _merge_pair(ids, best_pair, new_id)
+            for left in merge_positions:
+                if not alive[left]:
+                    continue
+                right = following[left]
+                if right < 0 or not alive[right]:
+                    continue
+                if token_ids[left] != a or token_ids[right] != b:
+                    continue
+
+                before = previous[left]
+                after = following[right]
+
+                if before >= 0:
+                    remove_pair(before, left, changed_pairs)
+                remove_pair(left, right, changed_pairs)
+                if after >= 0:
+                    remove_pair(right, after, changed_pairs)
+
+                token_ids[left] = new_id
+                alive[right] = 0
+                following[left] = after
+                if after >= 0:
+                    previous[after] = left
+
+                if before >= 0:
+                    add_pair(before, left, changed_pairs)
+                if after >= 0:
+                    add_pair(left, after, changed_pairs)
+
+            # Push one fresh heap entry for each pair whose count changed.
+            for pair in changed_pairs:
+                positions = pair_positions.get(pair)
+                if positions:
+                    heapq.heappush(
+                        candidates,
+                        (-len(positions), -pair[0], -pair[1], pair[0], pair[1]),
+                    )
+
+            # Bound stale heap growth. Rebuilding is occasional and costs
+            # O(number of distinct current pairs), not O(corpus length).
+            if len(candidates) > max(10_000, 4 * len(pair_positions)):
+                candidates = [
+                    (-len(positions), -pair[0], -pair[1], pair[0], pair[1])
+                    for pair, positions in pair_positions.items()
+                ]
+                heapq.heapify(candidates)
 
             if verbose:
-                new_token_str = self.vocab[new_id]
                 print(
-                    f"  merge {merge_idx + 1:4d}/{num_merges}: "
-                    f"{best_pair} → {new_id}  "
-                    f"(count={best_count}, token={new_token_str})"
+                    f"  merge {merge_index + 1:4d}/{vocab_size - 256}: "
+                    f"{best_pair} -> {new_id} "
+                    f"(count={best_count}, token={self.vocab[new_id]!r})"
                 )
 
         print(f"Training complete. Vocabulary size: {len(self.vocab)}")

@@ -71,3 +71,54 @@ def test_unknown_unicode_bytes_round_trip():
     tokenizer = BPETokenizer()
     tokenizer.train(("English training text " * 20), vocab_size=280)
     assert tokenizer.decode(tokenizer.encode(text)) == text
+
+
+def naive_train(text, vocab_size):
+    ids = list(text.encode("utf-8"))
+    merges = {}
+    vocab = {index: bytes([index]) for index in range(256)}
+
+    for merge_index in range(vocab_size - 256):
+        counts = {}
+        for pair in zip(ids, ids[1:]):
+            counts[pair] = counts.get(pair, 0) + 1
+        if not counts:
+            break
+        best_pair = max(counts, key=lambda pair: (counts[pair], pair))
+        new_id = 256 + merge_index
+        merges[best_pair] = new_id
+        vocab[new_id] = vocab[best_pair[0]] + vocab[best_pair[1]]
+
+        merged = []
+        index = 0
+        while index < len(ids):
+            if index < len(ids) - 1 and (ids[index], ids[index + 1]) == best_pair:
+                merged.append(new_id)
+                index += 2
+            else:
+                merged.append(ids[index])
+                index += 1
+        ids = merged
+    return merges, vocab
+
+
+def test_incremental_training_matches_original_bpe_merge_decisions():
+    rng = random.Random(91)
+    samples = [
+        "aaaaabbbbccccc" * 5,
+        "abababababababab",
+        "the quick brown fox jumps over the lazy dog " * 5,
+        "café 東京 🙂\n" * 5,
+    ]
+    alphabet = "abcde 123!?\n"
+    samples.extend(
+        "".join(rng.choice(alphabet) for _ in range(rng.randint(5, 250)))
+        for _ in range(35)
+    )
+
+    for sample in samples:
+        expected_merges, expected_vocab = naive_train(sample, vocab_size=330)
+        tokenizer = BPETokenizer()
+        tokenizer.train(sample, vocab_size=330)
+        assert tokenizer.merges == expected_merges
+        assert tokenizer.vocab == expected_vocab
