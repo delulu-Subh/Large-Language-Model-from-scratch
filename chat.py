@@ -70,8 +70,30 @@ def _apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
     return logits.masked_fill(indices_to_remove, float("-inf"))
 
 
-@torch.inference_mode()
 def iter_reply_chunks(
+    model: torch.nn.Module,
+    tokenizer: BPETokenizer,
+    messages: list[dict[str, str]],
+    *,
+    max_new_tokens: int = 96,
+    temperature: float = 0.7,
+    top_k: int = 40,
+    top_p: float = 0.9,
+):
+    """Yield inference chunks with inference mode active during lazy iteration."""
+    with torch.inference_mode():
+        yield from _iter_reply_chunks_impl(
+            model,
+            tokenizer,
+            messages,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_k=top_k,
+            top_p=top_p,
+        )
+
+
+def _iter_reply_chunks_impl(
     model: torch.nn.Module,
     tokenizer: BPETokenizer,
     messages: list[dict[str, str]],

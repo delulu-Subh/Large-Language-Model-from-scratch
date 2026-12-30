@@ -132,3 +132,29 @@ def test_incremental_stream_flushes_partial_stop_prefix_at_token_limit():
         top_p=1.0,
     ))
     assert "".join(chunks) == partial
+
+
+def test_streaming_runs_model_forward_with_gradients_disabled():
+    tokenizer = ByteTokenizer()
+
+    class GradCheckingModel(ScriptedModel):
+        def __init__(self, output):
+            super().__init__(output)
+            self.grad_enabled_during_forward = []
+
+        def forward(self, input_ids):
+            self.grad_enabled_during_forward.append(torch.is_grad_enabled())
+            return super().forward(input_ids)
+
+    model = GradCheckingModel("safe")
+    list(iter_reply_chunks(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Test inference mode."}],
+        max_new_tokens=4,
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+    ))
+    assert model.grad_enabled_during_forward
+    assert all(enabled is False for enabled in model.grad_enabled_during_forward)

@@ -72,10 +72,6 @@ def create_app(
         with conversation_lock:
             busy_conversations.discard(conversation_id)
 
-    def conversation_is_busy(conversation_id: str) -> bool:
-        with conversation_lock:
-            return conversation_id in busy_conversations
-
     model_checkpoint = checkpoint_path or os.getenv(
         "MINIGPT_CHECKPOINT", "checkpoint_50mb.pt"
     )
@@ -238,27 +234,30 @@ def create_app(
     def rename_conversation(
         conversation_id: str, request: RenameConversationRequest
     ) -> dict[str, Any]:
-        if conversation_is_busy(conversation_id):
-            raise HTTPException(
-                status_code=409,
-                detail="Wait for the current response to finish before renaming this conversation",
-            )
         title = request.title.strip()
         if not title:
             raise HTTPException(status_code=422, detail="Title cannot be blank")
-        conversation = store.update_title(conversation_id, title)
+        with conversation_lock:
+            if conversation_id in busy_conversations:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Wait for the current response to finish before renaming this conversation",
+                )
+            conversation = store.update_title(conversation_id, title)
         if conversation is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return conversation
 
     @application.delete("/api/conversations/{conversation_id}", status_code=204)
     def delete_conversation(conversation_id: str) -> None:
-        if conversation_is_busy(conversation_id):
-            raise HTTPException(
-                status_code=409,
-                detail="Wait for the current response to finish before deleting this conversation",
-            )
-        if not store.delete_conversation(conversation_id):
+        with conversation_lock:
+            if conversation_id in busy_conversations:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Wait for the current response to finish before deleting this conversation",
+                )
+            deleted = store.delete_conversation(conversation_id)
+        if not deleted:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return None
 
@@ -281,6 +280,8 @@ def create_app(
             )
 
         try:
+            if store.get_conversation(conversation_id) is None:
+                raise HTTPException(status_code=404, detail="Conversation not found")
             previous_messages = store.list_messages(conversation_id)
             pending_user_message = store.add_message(
                 conversation_id, "user", content
@@ -333,6 +334,8 @@ def create_app(
             )
 
         try:
+            if store.get_conversation(conversation_id) is None:
+                raise HTTPException(status_code=404, detail="Conversation not found")
             edited = store.edit_user_message(conversation_id, message_id, content)
             if edited is None:
                 raise HTTPException(
@@ -373,6 +376,8 @@ def create_app(
             )
 
         try:
+            if store.get_conversation(conversation_id) is None:
+                raise HTTPException(status_code=404, detail="Conversation not found")
             messages = store.list_messages(conversation_id)
             if (
                 len(messages) < 2
