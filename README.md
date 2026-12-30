@@ -43,7 +43,7 @@ the delimiters.
 
 ## Requirements
 
-Python 3.10+ is recommended. Install the Python dependencies:
+Python 3.10+ and PyTorch 2.4+ are required. Install the Python dependencies:
 
     python -m pip install -r requirements.txt
 
@@ -164,6 +164,32 @@ Override this with MINIGPT_DB_PATH.
 This initial web application is for local, single-user use only. It does not
 implement authentication or multi-user isolation. Keep the API bound to
 127.0.0.1; do not expose it to an untrusted network.
+
+## Run with Docker Compose
+
+The repository includes a CPU-first container setup. It builds the React
+frontend into the FastAPI image, loads the tracked local checkpoint, and stores
+conversation history in a named Docker volume.
+
+Build and start:
+
+    docker compose up --build
+
+Open http://127.0.0.1:8000. The published port is bound to localhost only.
+Conversation history survives container replacement in the
+`minigpt-data` volume.
+
+Stop the application:
+
+    docker compose down
+
+To remove the persisted conversations as well:
+
+    docker compose down --volumes
+
+This first container profile uses CPU inference. For CUDA or Apple MPS
+acceleration, run MiniGPT directly in the matching host Python environment and
+set `MINIGPT_DEVICE=cuda` or `MINIGPT_DEVICE=mps`.
 
 ## Automated tests
 

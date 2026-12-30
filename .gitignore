@@ -22,3 +22,6 @@ frontend/dist/
 .ruff_cache/
 data/*.tmp
 checkpoint.pt
+
+# Local Docker and model runtime files
+.env.docker

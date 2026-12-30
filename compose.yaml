@@ -1,0 +1,29 @@
+services:
+  minigpt:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: minigpt:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      MINIGPT_CHECKPOINT: /app/checkpoint_50mb.pt
+      MINIGPT_TOKENIZER: /app/tokenizer.json
+      MINIGPT_DB_PATH: /data/minigpt.sqlite3
+      MINIGPT_DEVICE: cpu
+    volumes:
+      - minigpt-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4); d=json.load(r); raise SystemExit(0 if d.get('model_loaded') else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+volumes:
+  minigpt-data:
