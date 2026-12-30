@@ -53,9 +53,16 @@ def test_generation_never_exceeds_model_context_window():
 
 def test_gpt_generate_temperature_zero_uses_greedy_argmax():
     model = tiny_model().eval()
-    with torch.no_grad():
-        model.lm_head.weight.zero_()
-        model.lm_head.weight[17].fill_(1.0)
+
+    def fixed_logits(input_ids, targets=None):
+        logits = torch.zeros(
+            (input_ids.shape[0], 1, model.config.vocab_size),
+            device=input_ids.device,
+        )
+        logits[:, :, 17] = 1.0
+        return logits, None
+
+    model.forward = fixed_logits
     prompt = torch.tensor([[1, 2, 3]])
     generated = model.generate(
         prompt,
