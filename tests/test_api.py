@@ -1,0 +1,149 @@
+import json
+
+from fastapi.testclient import TestClient
+
+from api.main import create_app
+
+
+class FakeRuntime:
+    system_prompt = "You are a test assistant."
+
+    def model_info(self):
+        return {
+            "name": "MiniGPT",
+            "status": "ready",
+            "parameters": 1234,
+            "context_length": 128,
+            "device": "cpu",
+            "external_llm": False,
+        }
+
+    def stream_reply(self, messages, **settings):
+        assert messages[0]["role"] == "system"
+        assert messages[-1]["role"] == "user"
+        assert settings["temperature"] == 0.7
+        yield "Hello"
+        yield " from MiniGPT."
+
+
+def parse_sse_frames(body):
+    frames = []
+    for raw_frame in body.strip().split("\n\n"):
+        if not raw_frame:
+            continue
+        event = "message"
+        data_lines = []
+        for line in raw_frame.splitlines():
+            if line.startswith("event:"):
+                event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        if data_lines:
+            frames.append((event, json.loads("\n".join(data_lines))))
+    return frames
+
+
+def test_conversation_crud_and_streaming_chat(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "minigpt-test.sqlite3",
+    )
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["model_loaded"] is True
+        assert client.get("/api/model").json()["external_llm"] is False
+
+        created = client.post("/api/conversations")
+        assert created.status_code == 201
+        conversation_id = created.json()["id"]
+
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={
+                "content": "Hello MiniGPT",
+                "temperature": 0.7,
+                "top_k": 20,
+                "top_p": 0.9,
+                "max_new_tokens": 32,
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+
+        frames = parse_sse_frames(response.text)
+        assert [event for event, _ in frames] == ["token", "token", "done"]
+        assert "".join(
+            payload["text"]
+            for event, payload in frames
+            if event == "token"
+        ) == "Hello from MiniGPT."
+
+        messages = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in messages] == ["user", "assistant"]
+        assert messages[1]["content"] == "Hello from MiniGPT."
+
+        conversation = client.get(
+            f"/api/conversations/{conversation_id}"
+        ).json()
+        assert conversation["title"] == "Hello MiniGPT"
+
+        renamed = client.patch(
+            f"/api/conversations/{conversation_id}",
+            json={"title": "A renamed chat"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["title"] == "A renamed chat"
+
+        listed = client.get("/api/conversations")
+        assert listed.status_code == 200
+        assert listed.json()[0]["id"] == conversation_id
+
+        deleted = client.delete(f"/api/conversations/{conversation_id}")
+        assert deleted.status_code == 204
+        assert client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).status_code == 404
+
+
+def test_api_reports_missing_model_without_crashing_server(tmp_path):
+    app = create_app(
+        db_path=tmp_path / "missing-model.sqlite3",
+        checkpoint_path=tmp_path / "missing-checkpoint.pt",
+        tokenizer_path=tmp_path / "missing-tokenizer.json",
+    )
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["status"] == "model_unavailable"
+        assert client.get("/api/model").json()["status"] == "unavailable"
+
+        created = client.post("/api/conversations")
+        conversation_id = created.json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "This must not be sent to a hosted LLM."},
+        )
+        assert response.status_code == 503
+
+
+def test_api_rejects_blank_message_and_unknown_conversation(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "validation.sqlite3",
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/conversations/not-a-real-id/messages",
+            json={"content": "   "},
+        )
+        assert response.status_code == 404
+
+        created = client.post("/api/conversations").json()
+        response = client.post(
+            f"/api/conversations/{created['id']}/messages",
+            json={"content": "   "},
+        )
+        assert response.status_code == 422

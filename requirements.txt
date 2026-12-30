@@ -1,20 +1,13 @@
-# requirements.txt — LLM from Scratch
-# =====================================
-# Install everything with:
-#   pip install -r requirements.txt
-#
-# Python 3.10 or higher is required.
-# If you are on a cloud GPU instance (AWS, GCP, Colab, RunPod etc.)
-# PyTorch with CUDA is usually pre-installed — skip the torch line
-# and just install the rest.
-
-# Core deep learning framework
+# Core model and numerical dependencies
 torch>=2.1.0
-
-# Numerical computing
 numpy>=1.24.0
 
-# Tests
+# Local web application
+fastapi>=0.115.0
+uvicorn>=0.30.0
+httpx>=0.27.0
+
+# Automated tests
 pytest>=8.0.0
 
 # Optional experiment tracking: wandb>=0.16.0
