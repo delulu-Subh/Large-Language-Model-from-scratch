@@ -247,6 +247,18 @@ class Config:
                         f"{name} and {other_name} paths must not refer to the same file"
                     )
 
+        data_dir_path = Path(
+            os.path.normcase(
+                str(Path(self.paths.data_dir).expanduser().resolve())
+            )
+        )
+        for name, resolved_path in resolved_paths.items():
+            file_path = Path(resolved_path)
+            if data_dir_path == file_path or file_path in data_dir_path.parents:
+                raise ValueError(
+                    f"data_dir path must not equal or be nested beneath the {name} file path"
+                )
+
         manifest_path = os.path.normcase(
             str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
         )

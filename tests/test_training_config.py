@@ -220,6 +220,31 @@ def test_config_rejects_colliding_pretraining_paths(first, second, path):
         config.validate()
 
 
+@pytest.mark.parametrize(
+    ("data_dir", "file_path"),
+    [
+        ("data/input.txt", "data/input.txt"),
+        ("data/input.txt/cache", "data/input.txt"),
+        ("data/tokenizer.json/cache", "data/tokenizer.json"),
+    ],
+)
+def test_config_rejects_data_directory_overlapping_file_paths(data_dir, file_path):
+    from config import Config
+
+    config = Config()
+    config.paths.data_dir = data_dir
+    if file_path == "data/tokenizer.json":
+        config.paths.tokenizer = file_path
+    else:
+        config.paths.raw_text = file_path
+
+    with pytest.raises(
+        ValueError,
+        match="data_dir path must not equal or be nested beneath",
+    ):
+        config.validate()
+
+
 def test_config_rejects_collision_with_pretraining_staging_path():
     from config import Config
 
