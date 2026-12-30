@@ -253,7 +253,7 @@ export default function App() {
           setError("");
         }
       } catch (reason) {
-        if (!cancelled) {
+        if (!cancelled && requestId === conversationMessagesRequestRef.current) {
           setError(reason instanceof Error ? reason.message : "Could not load conversation.");
         }
       }
