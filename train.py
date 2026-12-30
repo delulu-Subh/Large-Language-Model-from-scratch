@@ -467,6 +467,58 @@ def estimate_loss(model: GPT, device: str) -> dict[str, float]:
 # 5. CHECKPOINTS
 # ===========================================================================
 
+
+def capture_rng_state() -> dict:
+    """Capture serializable NumPy and PyTorch RNG states for exact resume."""
+    numpy_name, numpy_keys, numpy_position, has_gauss, cached_gaussian = np.random.get_state()
+    return {
+        "numpy": {
+            "bit_generator": str(numpy_name),
+            "keys": numpy_keys.astype(np.uint32).tolist(),
+            "position": int(numpy_position),
+            "has_gauss": int(has_gauss),
+            "cached_gaussian": float(cached_gaussian),
+        },
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": (
+            torch.cuda.get_rng_state_all()
+            if torch.cuda.is_available()
+            else []
+        ),
+    }
+
+
+def restore_rng_state(state: dict | None) -> bool:
+    """Restore saved RNG state. Return False for legacy checkpoints."""
+    if not state:
+        return False
+
+    numpy_state = state.get("numpy")
+    if isinstance(numpy_state, dict):
+        np.random.set_state((
+            numpy_state["bit_generator"],
+            np.asarray(numpy_state["keys"], dtype=np.uint32),
+            int(numpy_state["position"]),
+            int(numpy_state["has_gauss"]),
+            float(numpy_state["cached_gaussian"]),
+        ))
+
+    cpu_state = state.get("torch_cpu")
+    if isinstance(cpu_state, torch.Tensor):
+        torch.set_rng_state(cpu_state.cpu())
+
+    cuda_states = state.get("torch_cuda")
+    if (
+        torch.cuda.is_available()
+        and isinstance(cuda_states, list)
+        and len(cuda_states) == torch.cuda.device_count()
+        and all(isinstance(item, torch.Tensor) for item in cuda_states)
+    ):
+        torch.cuda.set_rng_state_all(cuda_states)
+
+    return True
+
+
 def save_checkpoint(
     model: GPT,
     optimizer: torch.optim.AdamW,
@@ -484,6 +536,7 @@ def save_checkpoint(
         "training_config": ACTIVE_CONFIG,
         "tokenizer": os.path.abspath(TOKENIZER_FILE),
         "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
+        "rng_state": capture_rng_state(),
     }, CHECKPOINT_PATH)
 
     print(
@@ -528,6 +581,13 @@ def load_checkpoint(
 
     model.load_state_dict(ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])
+    if restore_rng_state(ckpt.get("rng_state")):
+        print("Restored NumPy/PyTorch RNG state from checkpoint.")
+    else:
+        print(
+            "Warning: this legacy checkpoint has no RNG state; "
+            "the resumed run will not be bit-for-bit reproducible."
+        )
 
     print(
         f"Resumed from {CHECKPOINT_PATH} "
@@ -543,7 +603,11 @@ def load_checkpoint(
 
 def train(resume: bool = False) -> None:
     print(f"Device: {DEVICE}")
+    random.seed(SEED)
+    np.random.seed(SEED)
     torch.manual_seed(SEED)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(SEED)
 
     vocab_size = prepare_data()
     print(f"Vocabulary size: {vocab_size}")

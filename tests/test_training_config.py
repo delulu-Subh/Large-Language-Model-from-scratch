@@ -203,3 +203,31 @@ def test_config_rejects_vocab_size_that_overflows_uint16_cache():
 
     maximum = get_config(parser.parse_args(["--vocab_size", "65536"]))
     assert maximum.model.vocab_size == 65536
+
+
+def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences():
+    import numpy as np
+    import torch
+
+    original_numpy_seed = 1937
+    original_torch_seed = 9271
+    np.random.seed(original_numpy_seed)
+    torch.manual_seed(original_torch_seed)
+
+    saved = train.capture_rng_state()
+    expected_numpy = np.random.randint(0, 2**31, size=12).tolist()
+    expected_torch = torch.randint(0, 2**31, (12,)).tolist()
+
+    np.random.seed(4)
+    torch.manual_seed(8)
+    assert train.restore_rng_state(saved) is True
+
+    actual_numpy = np.random.randint(0, 2**31, size=12).tolist()
+    actual_torch = torch.randint(0, 2**31, (12,)).tolist()
+    assert actual_numpy == expected_numpy
+    assert actual_torch == expected_torch
+
+
+def test_legacy_checkpoint_without_rng_state_is_recognized():
+    assert train.restore_rng_state(None) is False
+    assert train.restore_rng_state({}) is False
