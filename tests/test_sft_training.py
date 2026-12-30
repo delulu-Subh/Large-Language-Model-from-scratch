@@ -3,13 +3,17 @@ import json
 import torch
 import pytest
 
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import (
+    load_model_checkpoint,
+    sha256_file,
+    validate_tokenizer_checkpoint,
+)
 from model import GPT, GPTConfig
 from sft import build_parser, train, validate_training_args
 from tokenizer import BPETokenizer
 
 
-def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
+def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path, monkeypatch):
     corpus = (
         "Explain Python lists and dictionaries. "
         "A list is ordered and mutable. "
@@ -91,14 +95,10 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
         strict_gradient_checks.append(kwargs.get("error_if_nonfinite"))
         return original_clip_grad_norm(parameters, max_norm, **kwargs)
 
-    monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(
         torch.nn.utils, "clip_grad_norm_", capture_strict_gradient_check
     )
-    try:
-        train(args)
-    finally:
-        monkeypatch.undo()
+    train(args)
 
     assert strict_gradient_checks and all(strict_gradient_checks)
     assert output_path.is_file()
@@ -106,14 +106,12 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     assert fine_tuned.config.vocab_size == len(tokenizer)
     assert metadata["step"] in {1, 2}
     assert metadata["training"]["method"] == "assistant_only_sft"
-    from checkpoint_utils import sha256_file
     assert metadata["training"]["dataset_sha256"] == sha256_file(dataset_path)
     assert metadata["training"]["training_config"]["steps"] == 2
     assert metadata["training"]["training_config"]["batch_size"] == 2
     assert metadata["training"]["train_conversations"] == 3
     assert metadata["training"]["validation_conversations"] == 1
     assert metadata["training"]["supervised_blocks"] >= 3
-    from checkpoint_utils import sha256_file, validate_tokenizer_checkpoint
     assert metadata["tokenizer_sha256"] == sha256_file(tokenizer_path)
     assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
 
