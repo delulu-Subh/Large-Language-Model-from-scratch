@@ -592,6 +592,27 @@ export default function App() {
     }
   };
 
+  const exportConversation = async (conversation: Conversation) => {
+    try {
+      const response = await fetch(
+        `/api/conversations/${conversation.id}/export`
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `minigpt-conversation-${conversation.id}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Conversation export failed.");
+    }
+  };
+
   const archiveConversation = async (conversation: Conversation) => {
     if (loading) return;
     const archived = !conversation.is_archived;
@@ -730,6 +751,14 @@ export default function App() {
                     title="Rename"
                   >
                     ···
+                  </button>
+                  <button
+                    disabled={loading}
+                    onClick={() => void exportConversation(conversation)}
+                    aria-label="Export conversation"
+                    title="Export JSON"
+                  >
+                    ↓
                   </button>
                   <button
                     disabled={loading}
