@@ -13,10 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Give each commit its own run slot. Branch-wide concurrency can leave an
-  # old queued run blocking validation of the latest commit when runners are
-  # delayed; commit-scoped groups keep the newest validation independently queued.
-  group: minigpt-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  # Keep at most one active and one pending validation per branch. An active
+  # run is allowed to finish; a newer push replaces an obsolete pending run.
+  group: minigpt-ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
