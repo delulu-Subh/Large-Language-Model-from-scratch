@@ -3,7 +3,10 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
-from generate import generate_streaming
+from generate import generate_streaming, load_model_and_tokenizer
+from checkpoint_utils import sha256_file
+from model import GPT, GPTConfig
+from tokenizer import BPETokenizer
 
 
 class ByteTokenizer:
@@ -52,3 +55,46 @@ def test_streaming_generation_preserves_multibyte_utf8(capsys):
     )
 
     assert capsys.readouterr().out == "Prompt: " + generated_text + "\n"
+
+
+def test_generation_loader_verifies_checkpoint_tokenizer_pair(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("MiniGPT generation loader pairing test " * 30, vocab_size=300)
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(tokenizer_path))
+
+    config = GPTConfig(
+        vocab_size=len(tokenizer),
+        block_size=64,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    checkpoint_path = tmp_path / "paired.pt"
+    torch.save({
+        "step": 1,
+        "model": model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+        "tokenizer_sha256": sha256_file(tokenizer_path),
+    }, checkpoint_path)
+
+    loaded_model, loaded_tokenizer, verified = load_model_and_tokenizer(
+        str(checkpoint_path), str(tokenizer_path), "cpu"
+    )
+    assert loaded_model.config.vocab_size == len(loaded_tokenizer)
+    assert verified is True
+
+    tokenizer_path.write_text('{"not": "the paired tokenizer"}', encoding="utf-8")
+    import pytest
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        load_model_and_tokenizer(str(checkpoint_path), str(tokenizer_path), "cpu")

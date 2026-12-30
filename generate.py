@@ -35,7 +35,11 @@ import torch
 
 from model import GPT
 from tokenizer import BPETokenizer
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import (
+    load_model_checkpoint,
+    sha256_file,
+    validate_tokenizer_checkpoint,
+)
 
 
 # ===========================================================================
@@ -81,6 +85,26 @@ def load_tokenizer(tokenizer_path: str) -> BPETokenizer:
     """
     tok = BPETokenizer.load(tokenizer_path)
     return tok
+
+
+
+def load_model_and_tokenizer(
+    checkpoint_path: str,
+    tokenizer_path: str,
+    device: str,
+) -> tuple[GPT, BPETokenizer, bool]:
+    """Load a matched local artifact pair and verify its tokenizer fingerprint."""
+    model, checkpoint = load_model_checkpoint(checkpoint_path, device)
+    tokenizer = load_tokenizer(tokenizer_path)
+    fingerprint_verified = validate_tokenizer_checkpoint(
+        tokenizer_path, checkpoint
+    )
+    if len(tokenizer) != model.config.vocab_size:
+        raise ValueError(
+            f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
+            f"vocabulary ({model.config.vocab_size})"
+        )
+    return model, tokenizer, fingerprint_verified
 
 
 # ===========================================================================
@@ -401,13 +425,13 @@ if __name__ == "__main__":
 
     # ── Load model and tokenizer (done once, shared across all prompts) ──
     print(f"Using device: {DEVICE}\n")
-    model     = load_model(args.checkpoint, DEVICE)
-    tokenizer = load_tokenizer(args.tokenizer)
-    if len(tokenizer) != model.config.vocab_size:
-        raise ValueError(
-            f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
-            f"vocabulary ({model.config.vocab_size})"
-        )
+    model, tokenizer, fingerprint_verified = load_model_and_tokenizer(
+        args.checkpoint, args.tokenizer, DEVICE
+    )
+    print(
+        "Tokenizer fingerprint: "
+        + ("verified" if fingerprint_verified else "legacy / unverified")
+    )
     if args.tokens < 1:
         raise SystemExit("--tokens must be positive")
     if args.temp <= 0:
