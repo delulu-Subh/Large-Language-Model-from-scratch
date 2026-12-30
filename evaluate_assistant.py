@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import uuid
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -157,6 +158,33 @@ def validate_report_output_path(
                 f"output path must be different from the {input_name} path"
             )
     return output
+
+
+def write_report_atomic(
+    report: dict[str, Any],
+    output_path: str | Path,
+) -> Path:
+    """Write a JSON report without replacing the previous file on failure."""
+    destination = Path(output_path).expanduser().resolve()
+    if destination.exists() and destination.is_dir():
+        raise ValueError("output must be a file path, not an existing directory")
+
+    serialized = json.dumps(report, indent=2, ensure_ascii=False)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(
+        f".{destination.name}.{uuid.uuid4().hex}.tmp"
+    )
+    try:
+        with temporary.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+    return destination
 
 
 def _aggregate(rows: list[dict[str, Any]]) -> dict[str, float]:
@@ -304,8 +332,7 @@ def main() -> None:
         device=args.device,
         max_new_tokens=args.max_new_tokens,
     )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_report_atomic(report, output)
     print(json.dumps(report["evaluation"], indent=2, ensure_ascii=False))
     print(f"Detailed results saved to {output}")
 

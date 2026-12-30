@@ -9,6 +9,7 @@ from evaluate_assistant import (
     rouge_l_f1,
     score_response,
     token_f1,
+    write_report_atomic,
 )
 
 
@@ -186,3 +187,34 @@ def test_evaluation_report_rejects_existing_directory(tmp_path):
             tokenizer_path=tmp_path / "tokenizer.json",
             dataset_path=tmp_path / "evaluation.jsonl",
         )
+
+
+
+def test_evaluation_report_write_is_atomic_and_replaces_previous_file(tmp_path):
+    path = tmp_path / "evaluation-report.json"
+    path.write_text('{"old": true}', encoding="utf-8")
+
+    result = write_report_atomic({"new": "complete"}, path)
+
+    assert result == path.resolve()
+    assert json.loads(path.read_text(encoding="utf-8")) == {"new": "complete"}
+    assert list(tmp_path.glob(".evaluation-report.json.*.tmp")) == []
+
+
+def test_evaluation_report_write_failure_preserves_previous_report(
+    tmp_path, monkeypatch
+):
+    import evaluate_assistant
+
+    path = tmp_path / "evaluation-report.json"
+    path.write_text('{"known_good": true}', encoding="utf-8")
+
+    def fail_replace(source, destination):
+        raise OSError("simulated disk replacement failure")
+
+    monkeypatch.setattr(evaluate_assistant.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated disk replacement failure"):
+        write_report_atomic({"new": "incomplete"}, path)
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"known_good": True}
+    assert list(tmp_path.glob(".evaluation-report.json.*.tmp")) == []
