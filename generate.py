@@ -37,7 +37,6 @@ from model import GPT
 from tokenizer import BPETokenizer
 from checkpoint_utils import (
     load_model_checkpoint,
-    sha256_file,
     validate_tokenizer_checkpoint,
 )
 
@@ -94,7 +93,13 @@ def load_model_and_tokenizer(
     device: str,
 ) -> tuple[GPT, BPETokenizer, bool]:
     """Load a matched local artifact pair and verify its tokenizer fingerprint."""
+    print(f"Loading checkpoint from {checkpoint_path} ...")
     model, checkpoint = load_model_checkpoint(checkpoint_path, device)
+    print(
+        f"  Loaded model (trained for {checkpoint.get('step', '?')} steps, "
+        f"val_loss={checkpoint.get('val_loss', '?')})"
+    )
+    print(f"  Parameters: {model.num_parameters():,}")
     tokenizer = load_tokenizer(tokenizer_path)
     fingerprint_verified = validate_tokenizer_checkpoint(
         tokenizer_path, checkpoint

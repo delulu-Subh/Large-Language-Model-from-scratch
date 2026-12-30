@@ -94,7 +94,9 @@ def test_generation_loader_verifies_checkpoint_tokenizer_pair(tmp_path):
     assert loaded_model.config.vocab_size == len(loaded_tokenizer)
     assert verified is True
 
-    tokenizer_path.write_text('{"not": "the paired tokenizer"}', encoding="utf-8")
+    other_tokenizer = BPETokenizer()
+    other_tokenizer.train("a different tokenizer training corpus " * 30, vocab_size=300)
+    other_tokenizer.save(str(tokenizer_path))
     import pytest
     with pytest.raises(ValueError, match="fingerprint does not match"):
         load_model_and_tokenizer(str(checkpoint_path), str(tokenizer_path), "cpu")
