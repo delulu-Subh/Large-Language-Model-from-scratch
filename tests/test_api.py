@@ -268,3 +268,47 @@ def test_regenerate_requires_completed_assistant_turn(tmp_path):
             json={},
         )
         assert response.status_code == 409
+
+
+
+class FailOnceRuntime(FakeRuntime):
+    def __init__(self):
+        self.calls = 0
+
+    def stream_reply(self, messages, **settings):
+        self.calls += 1
+        if self.calls == 1:
+            yield "partial"
+            raise RuntimeError("first request fails")
+        yield "recovered"
+
+
+def test_failed_generation_releases_conversation_for_next_request(tmp_path):
+    app = create_app(
+        runtime=FailOnceRuntime(),
+        db_path=tmp_path / "release-lock.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+
+        first = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "First attempt"},
+        )
+        assert [event for event, _ in parse_sse_frames(first.text)] == [
+            "token", "error"
+        ]
+
+        second = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Second attempt"},
+        )
+        assert second.status_code == 200
+        assert [event for event, _ in parse_sse_frames(second.text)] == [
+            "token", "done"
+        ]
+        persisted = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in persisted] == ["user", "assistant"]
+        assert persisted[-1]["content"] == "recovered"

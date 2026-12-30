@@ -166,8 +166,14 @@ def create_app(
                     {"message": "Generation failed. Check the local model and server logs."},
                 )
             finally:
-                if not completed:
-                    store.delete_message(conversation_id, rollback_message_id)
+                try:
+                    if not completed:
+                        store.delete_message(conversation_id, rollback_message_id)
+                finally:
+                    # Also release from the generator path: some ASGI servers
+                    # do not execute a response background task after a client
+                    # disconnect has raised an exception.
+                    release_conversation(conversation_id)
 
         return StreamingResponse(
             event_stream(),
