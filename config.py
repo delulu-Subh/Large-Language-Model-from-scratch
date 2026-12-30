@@ -201,7 +201,18 @@ class Config:
 
         if not isinstance(m.bias, bool):
             raise ValueError("bias must be a boolean")
-        for name in ("data_dir", "raw_text", "train_bin", "val_bin", "tokenizer", "checkpoint", "log_file"):
+        if not isinstance(self.generate.stream, bool):
+            raise ValueError("stream must be a boolean")
+        path_fields = (
+            "data_dir",
+            "raw_text",
+            "train_bin",
+            "val_bin",
+            "tokenizer",
+            "checkpoint",
+            "log_file",
+        )
+        for name in path_fields:
             if not isinstance(getattr(self.paths, name), str):
                 raise ValueError(f"{name} path must be a string")
         if not isinstance(self.preset, str):
