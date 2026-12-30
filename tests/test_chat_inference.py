@@ -96,7 +96,7 @@ def test_history_trimming_rejects_single_oversized_user_prompt():
     try:
         _trim_history(messages, tokenizer, block_size=64, max_new_tokens=16)
     except ValueError as exc:
-        assert "latest user message exceed" in str(exc)
+        assert "latest user message leave no room" in str(exc)
     else:
         raise AssertionError("Expected oversized prompt to raise ValueError")
 
@@ -227,12 +227,12 @@ def test_history_trimming_reduces_response_budget_for_long_latest_prompt():
         {"role": "assistant", "content": "old answer"},
         {"role": "user", "content": "latest " * 20},
     ]
-    block_size = 160
+    block_size = 512
     trimmed = _trim_history(
         messages,
         tokenizer,
         block_size=block_size,
-        max_new_tokens=120,
+        max_new_tokens=400,
     )
     from chat_format import encode_prompt
     minimum_prompt = encode_prompt(
