@@ -312,3 +312,27 @@ def test_failed_generation_releases_conversation_for_next_request(tmp_path):
         ).json()
         assert [message["role"] for message in persisted] == ["user", "assistant"]
         assert persisted[-1]["content"] == "recovered"
+
+
+
+def test_rename_and_delete_reject_active_conversation_generation(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "busy-conversation.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation = client.post("/api/conversations").json()
+        conversation_id = conversation["id"]
+        app.state.busy_conversations.add(conversation_id)
+
+        renamed = client.patch(
+            f"/api/conversations/{conversation_id}",
+            json={"title": "Do not rename during generation"},
+        )
+        deleted = client.delete(f"/api/conversations/{conversation_id}")
+
+        assert renamed.status_code == 409
+        assert deleted.status_code == 409
+        assert client.get(f"/api/conversations/{conversation_id}").status_code == 200
+
+        app.state.busy_conversations.remove(conversation_id)

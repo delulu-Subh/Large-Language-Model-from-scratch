@@ -72,6 +72,10 @@ def create_app(
         with conversation_lock:
             busy_conversations.discard(conversation_id)
 
+    def conversation_is_busy(conversation_id: str) -> bool:
+        with conversation_lock:
+            return conversation_id in busy_conversations
+
     model_checkpoint = checkpoint_path or os.getenv(
         "MINIGPT_CHECKPOINT", "checkpoint_50mb.pt"
     )
@@ -109,6 +113,7 @@ def create_app(
     application.state.runtime = runtime
     application.state.runtime_error = None
     application.state.store = store
+    application.state.busy_conversations = busy_conversations
 
     def require_runtime():
         active = application.state.runtime
@@ -233,6 +238,11 @@ def create_app(
     def rename_conversation(
         conversation_id: str, request: RenameConversationRequest
     ) -> dict[str, Any]:
+        if conversation_is_busy(conversation_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for the current response to finish before renaming this conversation",
+            )
         title = request.title.strip()
         if not title:
             raise HTTPException(status_code=422, detail="Title cannot be blank")
@@ -243,6 +253,11 @@ def create_app(
 
     @application.delete("/api/conversations/{conversation_id}", status_code=204)
     def delete_conversation(conversation_id: str) -> None:
+        if conversation_is_busy(conversation_id):
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for the current response to finish before deleting this conversation",
+            )
         if not store.delete_conversation(conversation_id):
             raise HTTPException(status_code=404, detail="Conversation not found")
         return None

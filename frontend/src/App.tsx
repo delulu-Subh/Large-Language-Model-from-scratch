@@ -489,6 +489,7 @@ export default function App() {
   };
 
   const renameConversation = async (conversation: Conversation) => {
+    if (loading) return;
     const title = window.prompt("Rename conversation", conversation.title);
     if (!title?.trim()) return;
     try {
@@ -508,6 +509,7 @@ export default function App() {
   };
 
   const deleteConversation = async (conversation: Conversation) => {
+    if (loading) return;
     if (!window.confirm(`Delete "${conversation.title}"?`)) return;
     try {
       const response = await fetch(`/api/conversations/${conversation.id}`, {
@@ -592,8 +594,8 @@ export default function App() {
                   <span>{conversation.title}</span>
                 </button>
                 <div className="conversation-actions">
-                  <button onClick={() => void renameConversation(conversation)} aria-label="Rename conversation" title="Rename">···</button>
-                  <button onClick={() => void deleteConversation(conversation)} aria-label="Delete conversation" title="Delete">×</button>
+                  <button disabled={loading} onClick={() => void renameConversation(conversation)} aria-label="Rename conversation" title="Rename">···</button>
+                  <button disabled={loading} onClick={() => void deleteConversation(conversation)} aria-label="Delete conversation" title="Delete">×</button>
                 </div>
               </div>
             ))
