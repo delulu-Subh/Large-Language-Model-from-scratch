@@ -135,6 +135,16 @@ export default function App() {
     }
   }, []);
 
+  const createNewChat = useCallback(() => {
+    if (loading) return;
+    setActiveId(null);
+    setMessages([]);
+    setInput("");
+    setError("");
+    setSidebarOpen(false);
+    textareaRef.current?.focus();
+  }, [loading]);
+
   useEffect(() => {
     void loadConversations();
     void loadModel();
@@ -149,7 +159,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [loading, createNewChat]);
+  }, [createNewChat]);
 
   useEffect(() => {
     if (!activeId) {
@@ -196,16 +206,6 @@ export default function App() {
       conversation.title.toLowerCase().includes(query)
     );
   }, [conversations, search]);
-
-  const createNewChat = useCallback(() => {
-    if (loading) return;
-    setActiveId(null);
-    setMessages([]);
-    setInput("");
-    setError("");
-    setSidebarOpen(false);
-    textareaRef.current?.focus();
-  }, [loading]);
 
   const openConversation = (id: string) => {
     if (loading) return;
