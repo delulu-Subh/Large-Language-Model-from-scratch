@@ -38,6 +38,7 @@ type ModelInfo = {
   device?: string;
   checkpoint_step?: number | null;
   validation_loss?: number | null;
+  tokenizer_fingerprint_verified?: boolean;
   instruction_tuned?: boolean;
   training_method?: string;
   external_llm?: boolean;
@@ -729,6 +730,11 @@ export default function App() {
         {modelReady && !model?.instruction_tuned && (
           <div className="model-training-warning" role="status">
             This checkpoint has not been marked as instruction fine-tuned. It can generate text, but it is not yet a reliable conversational assistant. Run the SFT pipeline before evaluating instruction-following quality.
+          </div>
+        )}
+        {modelReady && model?.tokenizer_fingerprint_verified === false && (
+          <div className="model-training-warning" role="status">
+            Tokenizer pairing is unverified because this legacy checkpoint has no SHA-256 fingerprint. Keep using the tokenizer file that was originally paired with this checkpoint.
           </div>
         )}
         <header className="topbar">
