@@ -140,7 +140,7 @@ def create_app(
         conversation_id: str,
         request: GenerationSettings,
         history: list[dict[str, str]],
-        rollback_message_id: str,
+        rollback_message_id: str | None,
     ) -> StreamingResponse:
         """Stream a generated assistant turn and roll back an incomplete user turn."""
         def event_stream() -> Iterator[str]:
@@ -182,7 +182,7 @@ def create_app(
                 )
             finally:
                 try:
-                    if not completed:
+                    if not completed and rollback_message_id is not None:
                         store.delete_message(conversation_id, rollback_message_id)
                 finally:
                     # Also release from the generator path: some ASGI servers
@@ -393,7 +393,7 @@ def create_app(
                 ],
             ]
             return stream_generation(
-                active, conversation_id, request, history, edited["id"]
+                active, conversation_id, request, history, None
             )
         except Exception:
             release_conversation(conversation_id)
@@ -417,22 +417,32 @@ def create_app(
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
             messages = store.list_messages(conversation_id)
-            if (
-                len(messages) < 2
-                or messages[-1]["role"] != "assistant"
-                or messages[-2]["role"] != "user"
-            ):
+            if not messages:
                 raise HTTPException(
                     status_code=409,
-                    detail="The conversation has no completed assistant response to regenerate",
+                    detail="There is no user message to regenerate",
                 )
 
-            last_user_id = messages[-2]["id"]
-            last_assistant_id = messages[-1]["id"]
-            if not store.delete_message(conversation_id, last_assistant_id):
+            if messages[-1]["role"] == "assistant":
+                if len(messages) < 2 or messages[-2]["role"] != "user":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="The conversation does not end with a user/assistant turn",
+                    )
+                if not store.delete_message(conversation_id, messages[-1]["id"]):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="The previous assistant response could not be removed",
+                    )
+                conversation_history = messages[:-1]
+            elif messages[-1]["role"] == "user":
+                # The previous generation may have been stopped or failed.
+                # Keep the last user message and retry it without duplicating it.
+                conversation_history = messages
+            else:
                 raise HTTPException(
                     status_code=409,
-                    detail="The previous assistant response could not be removed",
+                    detail="The conversation is not in a regeneratable state",
                 )
 
             system_prompt = _resolve_system_prompt(
@@ -442,11 +452,11 @@ def create_app(
                 {"role": "system", "content": system_prompt},
                 *[
                     {"role": message["role"], "content": message["content"]}
-                    for message in messages[:-1]
+                    for message in conversation_history
                 ],
             ]
             return stream_generation(
-                active, conversation_id, request, history, last_user_id
+                active, conversation_id, request, history, None
             )
         except Exception:
             release_conversation(conversation_id)

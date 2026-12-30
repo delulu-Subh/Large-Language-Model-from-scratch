@@ -545,3 +545,111 @@ def test_conversation_search_rejects_queries_over_200_characters(tmp_path):
             params={"search": "x" * 201},
         )
         assert response.status_code == 422
+
+
+def test_failed_regeneration_preserves_question_and_can_be_retried(tmp_path):
+    class FailRegenerationOnceRuntime(FakeRuntime):
+        def __init__(self):
+            self.calls = 0
+            self.histories = []
+
+        def stream_reply(self, messages, **settings):
+            self.calls += 1
+            self.histories.append(messages)
+            if self.calls == 2:
+                yield "partial"
+                raise RuntimeError("simulated regeneration fault")
+            yield "Initial answer." if self.calls == 1 else "Recovered answer."
+
+    runtime = FailRegenerationOnceRuntime()
+    app = create_app(
+        runtime=runtime,
+        db_path=tmp_path / "regeneration-retry.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        sent = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Keep this question."},
+        )
+        assert [event for event, _ in parse_sse_frames(sent.text)] == [
+            "token", "done"
+        ]
+
+        failed = client.post(
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={},
+        )
+        assert [event for event, _ in parse_sse_frames(failed.text)] == [
+            "token", "error"
+        ]
+        after_failure = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in after_failure] == ["user"]
+        assert after_failure[0]["content"] == "Keep this question."
+
+        retried = client.post(
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={},
+        )
+        assert [event for event, _ in parse_sse_frames(retried.text)] == [
+            "token", "done"
+        ]
+        after_retry = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in after_retry] == ["user", "assistant"]
+        assert after_retry[-1]["content"] == "Recovered answer."
+
+
+def test_failed_edit_preserves_the_edited_prompt_for_retry(tmp_path):
+    class FailEditOnceRuntime(FakeRuntime):
+        def __init__(self):
+            self.calls = 0
+
+        def stream_reply(self, messages, **settings):
+            self.calls += 1
+            if self.calls == 2:
+                yield "partial"
+                raise RuntimeError("simulated edit fault")
+            yield "Original answer." if self.calls == 1 else "Edited answer."
+
+    app = create_app(
+        runtime=FailEditOnceRuntime(),
+        db_path=tmp_path / "edit-retry.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Original question"},
+        )
+        original_user = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()[0]
+
+        failed = client.patch(
+            f"/api/conversations/{conversation_id}/messages/{original_user['id']}",
+            json={"content": "Edited question"},
+        )
+        assert [event for event, _ in parse_sse_frames(failed.text)] == [
+            "token", "error"
+        ]
+        after_failure = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in after_failure] == ["user"]
+        assert after_failure[0]["content"] == "Edited question"
+
+        retried = client.post(
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={},
+        )
+        assert [event for event, _ in parse_sse_frames(retried.text)] == [
+            "token", "done"
+        ]
+        after_retry = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert after_retry[-1]["content"] == "Edited answer."

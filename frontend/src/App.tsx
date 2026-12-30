@@ -427,16 +427,23 @@ export default function App() {
   };
 
   const regenerateResponse = async () => {
-    if (!activeId || loading || messages[messages.length - 1]?.role !== "assistant") {
+    const lastMessage = messages[messages.length - 1];
+    if (
+      !activeId
+      || loading
+      || !lastMessage
+      || (lastMessage.role !== "assistant" && lastMessage.role !== "user")
+    ) {
       return;
     }
+    const replaceLastAssistant = lastMessage.role === "assistant";
     setError("");
     setLoading(true);
     setEditingMessageId(null);
     const conversationId = activeId;
     const assistantId = newId();
     setMessages((current) => [
-      ...current.slice(0, -1),
+      ...(replaceLastAssistant ? current.slice(0, -1) : current),
       { id: assistantId, role: "assistant", content: "" }
     ]);
 
@@ -841,13 +848,24 @@ export default function App() {
                       <strong>{message.role === "assistant" ? "MiniGPT" : "You"}</strong>
                       {message.role === "assistant" && <span className="local-tag">LOCAL MODEL</span>}
                       {message.role === "user" && activeId && !loading && (
-                        <button
-                          className="message-action"
-                          onClick={() => beginEdit(message)}
-                          type="button"
-                        >
-                          Edit
-                        </button>
+                        <>
+                          <button
+                            className="message-action"
+                            onClick={() => beginEdit(message)}
+                            type="button"
+                          >
+                            Edit
+                          </button>
+                          {messages[messages.length - 1]?.id === message.id && (
+                            <button
+                              className="message-action"
+                              onClick={() => void regenerateResponse()}
+                              type="button"
+                            >
+                              Retry
+                            </button>
+                          )}
+                        </>
                       )}
                       {message.role === "assistant"
                         && activeId
