@@ -1,5 +1,6 @@
 import json
 
+import numpy as np
 import pytest
 import torch
 
@@ -24,6 +25,7 @@ def configure_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(train, "TOKENIZER_SAMPLE_SIZE", 500)
     monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 280)
     monkeypatch.setattr(train, "MAX_DATA_CHARS", 10_000)
+    monkeypatch.setattr(train, "TOKENIZE_CHUNK_CHARS", 73)
     monkeypatch.setattr(train, "BLOCK_SIZE", 16)
     monkeypatch.setattr(train, "VAL_SPLIT", 0.2)
     monkeypatch.setattr(train, "BATCH_SIZE", 2)
@@ -42,6 +44,15 @@ def test_prepare_data_streams_tokens_and_writes_manifest(monkeypatch, tmp_path):
     assert train_bin.stat().st_size == report["train_tokens"] * 2
     assert val_bin.stat().st_size == report["val_tokens"] * 2
     assert report["signature"]["source_size_bytes"] == source.stat().st_size
+
+    from tokenizer import BPETokenizer
+    tokenizer = BPETokenizer.load(str(tokenizer))
+    expected_ids = tokenizer.encode(source.read_text(encoding="utf-8")[:10_000])
+    actual_ids = np.concatenate([
+        np.fromfile(train_bin, dtype=np.uint16),
+        np.fromfile(val_bin, dtype=np.uint16),
+    ]).astype(int).tolist()
+    assert actual_ids == expected_ids
 
 
 def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):

@@ -36,6 +36,7 @@ _DATA_CACHE: dict[str, np.memmap] = {}
 TOKENIZER_SAMPLE_SIZE = 1_000_000
 TOKENIZER_VOCAB_SIZE = 2000
 MAX_DATA_CHARS = 1_012_000_000
+TOKENIZE_CHUNK_CHARS = 100_000
 MAX_ITERS = 50000
 
 # Model
@@ -182,7 +183,7 @@ def prepare_data() -> int:
     train_temporary = TRAIN_BIN + ".tmp"
     val_temporary = VAL_BIN + ".tmp"
     manifest_temporary = MANIFEST_FILE + ".tmp"
-    chunk_size = 100_000
+    chunk_size = TOKENIZE_CHUNK_CHARS
     total_chars = 0
     token_count = 0
 
@@ -190,23 +191,54 @@ def prepare_data() -> int:
         with open(DATA_FILE, "r", encoding="utf-8") as source, open(
             temporary_tokens, "wb"
         ) as output:
+            carry = b""
+            max_token_bytes = max(
+                (len(token_bytes) for token_bytes in tok.vocab.values()),
+                default=1,
+            )
+
             while total_chars < MAX_DATA_CHARS:
                 remaining = MAX_DATA_CHARS - total_chars
                 text = source.read(min(chunk_size, remaining))
-                if not text:
-                    break
-
                 total_chars += len(text)
-                ids = tok.encode(text)
+                final_chunk = not text or total_chars >= MAX_DATA_CHARS
+                chunk_bytes = carry + text.encode("utf-8")
+
+                # Future bytes can only affect a merge that starts in the
+                # final max_token_bytes - 1 bytes already read. Encode the
+                # rolling buffer, emit tokens that end before that safe
+                # boundary, and carry the undecided raw bytes into the next
+                # iteration. At EOF (or the configured corpus limit), flush
+                # every remaining token. This matches one full-corpus encode.
+                encoded_ids = tok.encode_bytes(chunk_bytes)
+                if final_chunk:
+                    ids = encoded_ids
+                    carry = b""
+                else:
+                    safe_end = max(0, len(chunk_bytes) - (max_token_bytes - 1))
+                    consumed_bytes = 0
+                    emit_count = 0
+                    for token_id in encoded_ids:
+                        token_length = len(tok.vocab[token_id])
+                        if consumed_bytes + token_length > safe_end:
+                            break
+                        consumed_bytes += token_length
+                        emit_count += 1
+                    ids = encoded_ids[:emit_count]
+                    carry = chunk_bytes[consumed_bytes:]
+
                 if ids:
                     np.asarray(ids, dtype=np.uint16).tofile(output)
                     token_count += len(ids)
+
                 print(
                     f"  encoded {total_chars:,} characters "
                     f"({token_count:,} tokens)",
                     end="\r",
                     flush=True,
                 )
+                if final_chunk:
+                    break
 
         if token_count <= 2 * (BLOCK_SIZE + 1):
             raise ValueError(

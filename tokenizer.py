@@ -284,14 +284,18 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def encode(self, text: str) -> list[int]:
-        """Convert text to token IDs using merge-rank priority.
+        """Convert text to token IDs from UTF-8 text."""
+        return self.encode_bytes(text.encode("utf-8"))
+
+    def encode_bytes(self, data: bytes) -> list[int]:
+        """Convert raw bytes to token IDs using merge-rank priority.
 
         A min-heap applies the lowest-rank available BPE merge first. Linked
         predecessor/successor arrays let us update only the two neighbours
         affected by each merge, avoiding a full sequence scan for every rank.
         This preserves the tokenizer's existing global byte-level merge order.
         """
-        token_ids = list(text.encode("utf-8"))
+        token_ids = list(data)
         length = len(token_ids)
         if length < 2 or not self.merges:
             return token_ids
