@@ -724,7 +724,17 @@ def train(resume: bool = False) -> None:
                 f"lr {lr:.2e} | {tokens_per_sec:,.0f} tok/s"
             )
 
+    # A resumed run evaluates again before taking the training batch at an
+    # evaluation boundary. Preserve the pre-evaluation RNG state in that case
+    # so the repeated validation consumes exactly the same batches. Otherwise
+    # there is no matching evaluation at the next step, so retain post-eval RNG.
+    final_evaluation_rng_state = capture_rng_state()
     losses = estimate_loss(model, DEVICE)
+    final_checkpoint_rng_state = (
+        final_evaluation_rng_state
+        if MAX_ITERS % EVAL_INTERVAL == 0
+        else capture_rng_state()
+    )
 
     print("\nTraining complete.")
     print(
@@ -732,7 +742,13 @@ def train(resume: bool = False) -> None:
         f"Final val loss: {losses['val']:.4f}"
     )
 
-    save_checkpoint(model, optimizer, MAX_ITERS, losses["val"])
+    save_checkpoint(
+        model,
+        optimizer,
+        MAX_ITERS,
+        losses["val"],
+        rng_state=final_checkpoint_rng_state,
+    )
 
 
 # ===========================================================================

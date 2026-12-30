@@ -192,6 +192,15 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
     from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
     from tokenizer import BPETokenizer
 
+    evaluation_rng_states = []
+    original_estimate_loss = train.estimate_loss
+
+    def capture_evaluation_boundary(model, device):
+        evaluation_rng_states.append(train.capture_rng_state())
+        return original_estimate_loss(model, device)
+
+    monkeypatch.setattr(train, "estimate_loss", capture_evaluation_boundary)
+
     _source, tokenizer_path, train_bin, val_bin, _manifest = configure_paths(
         monkeypatch, tmp_path
     )
@@ -242,6 +251,12 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         assert model.config.vocab_size == len(tokenizer)
         assert metadata["step"] == 2
         assert metadata["rng_state"]["numpy"]["bit_generator"] == "MT19937"
+        assert len(evaluation_rng_states) == 3  # step 0, step 1, final validation
+        assert metadata["rng_state"]["numpy"] == evaluation_rng_states[-1]["numpy"]
+        assert torch.equal(
+            metadata["rng_state"]["torch_cpu"],
+            evaluation_rng_states[-1]["torch_cpu"],
+        )
         assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
         assert train_bin.is_file() and val_bin.is_file()
     finally:
