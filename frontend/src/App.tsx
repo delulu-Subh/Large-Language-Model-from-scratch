@@ -1,14 +1,16 @@
 import {
-  FormEvent,
-  KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeHighlight from "rehype-highlight";
+import "highlight.js/styles/github-dark.css";
 
 type Conversation = {
   id: string;
@@ -98,6 +100,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [settings, setSettings] = useState<GenerationSettings>(() => {
     try {
       const saved = localStorage.getItem("minigpt-generation-settings");
@@ -146,7 +149,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [loading]);
+  }, [loading, createNewChat]);
 
   useEffect(() => {
     if (!activeId) {
@@ -194,7 +197,7 @@ export default function App() {
     );
   }, [conversations, search]);
 
-  const createNewChat = () => {
+  const createNewChat = useCallback(() => {
     if (loading) return;
     setActiveId(null);
     setMessages([]);
@@ -202,7 +205,7 @@ export default function App() {
     setError("");
     setSidebarOpen(false);
     textareaRef.current?.focus();
-  };
+  }, [loading]);
 
   const openConversation = (id: string) => {
     if (loading) return;
@@ -217,6 +220,16 @@ export default function App() {
         message.id === messageId ? { ...message, content } : message
       )
     );
+  };
+
+  const copyMessage = async (message: Message) => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      setError("");
+    } catch {
+      setError("Clipboard access is unavailable in this browser context.");
+    }
   };
 
   const sendMessage = async (event?: FormEvent) => {
@@ -387,7 +400,7 @@ export default function App() {
     }
   };
 
-  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void sendMessage();
@@ -579,12 +592,25 @@ export default function App() {
                     <div className="message-author">
                       <strong>{message.role === "assistant" ? "MiniGPT" : "You"}</strong>
                       {message.role === "assistant" && <span className="local-tag">LOCAL MODEL</span>}
+                      <button
+                        className="message-copy"
+                        onClick={() => void copyMessage(message)}
+                        type="button"
+                        aria-label={`Copy ${message.role} message`}
+                      >
+                        {copiedMessageId === message.id ? "Copied" : "Copy"}
+                      </button>
                     </div>
                     <div className="message-content">
                       {message.role === "assistant" && !message.content && loading ? (
                         <div className="typing-indicator"><i /><i /><i /></div>
                       ) : message.role === "assistant" ? (
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm]}
+                          rehypePlugins={[rehypeHighlight]}
+                        >
+                          {message.content}
+                        </ReactMarkdown>
                       ) : (
                         <p>{message.content}</p>
                       )}

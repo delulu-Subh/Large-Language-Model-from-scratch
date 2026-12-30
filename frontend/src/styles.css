@@ -189,3 +189,32 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   .message-avatar { width: 27px; height: 27px; flex-basis: 27px; }
   .settings-popover { right: 10px; width: min(290px,calc(100vw - 20px)); }
 }
+
+
+.message-copy {
+  margin-left: auto;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #818898;
+  background: transparent;
+  font-size: 9px;
+  opacity: 0;
+  transition: opacity .15s, color .15s, background .15s;
+}
+.message-row:hover .message-copy,
+.message-copy:focus-visible {
+  opacity: 1;
+}
+.message-copy:hover {
+  color: #dce2ff;
+  background: rgba(136,153,255,.09);
+  border-color: rgba(168,182,255,.13);
+}
+.message-content .hljs {
+  color: #d6dcef;
+  background: transparent;
+}
+@media (max-width: 850px) {
+  .message-copy { opacity: 1; }
+}
