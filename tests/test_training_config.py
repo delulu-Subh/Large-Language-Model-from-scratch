@@ -467,21 +467,21 @@ def test_load_checkpoint_rejects_invalid_metadata_before_state_mutation(
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     checkpoint[field] = value
     # Ensure load would mutate these objects if scalar metadata checks ran late.
-    checkpoint["model"]["transformer.wte.weight"] = (
-        checkpoint["model"]["transformer.wte.weight"] + 1.0
+    checkpoint["model"]["transformer.wpe.weight"] = (
+        checkpoint["model"]["transformer.wpe.weight"] + 1.0
     )
     checkpoint["rng_state"]["torch_cpu"] = torch.zeros_like(
         checkpoint["rng_state"]["torch_cpu"]
     )
     torch.save(checkpoint, checkpoint_path)
 
-    original_weight = model.transformer["wte"].weight.detach().clone()
+    original_weight = model.transformer["wpe"].weight.detach().clone()
     original_rng = torch.get_rng_state().clone()
     original_numpy = np.random.get_state()
     with pytest.raises(ValueError, match=message):
         train.load_checkpoint(model, optimizer, "cpu")
 
-    assert torch.equal(model.transformer["wte"].weight, original_weight)
+    assert torch.equal(model.transformer["wpe"].weight, original_weight)
     assert torch.equal(torch.get_rng_state(), original_rng)
     current_numpy = np.random.get_state()
     assert current_numpy[0] == original_numpy[0]
@@ -502,8 +502,6 @@ def test_load_checkpoint_rejects_invalid_metadata_before_state_mutation(
 def test_save_checkpoint_rejects_invalid_scalar_metadata(
     tmp_path, monkeypatch, step, val_loss, best_val_loss, message
 ):
-    from checkpoint_utils import read_checkpoint
-
     model = GPT(GPTConfig(
         vocab_size=300,
         block_size=32,
