@@ -14,7 +14,9 @@ permissions:
 
 concurrency:
   group: minigpt-ci-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  # Preserve queued/running validation instead of cancelling it on each push.
+  # This is important while the feature branch receives a sequence of fixes.
+  cancel-in-progress: false
 
 jobs:
   python-tests:
