@@ -35,6 +35,7 @@ import os
 import uuid
 import re
 from collections import defaultdict
+from numbers import Integral
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +108,13 @@ class BPETokenizer:
         than Python sets, reducing temporary memory while updating only pairs
         adjacent to each merge.
         """
-        assert vocab_size > 256, "vocab_size must be greater than 256 (the 256 base bytes)"
+        if (
+            isinstance(vocab_size, bool)
+            or not isinstance(vocab_size, Integral)
+            or vocab_size <= 256
+        ):
+            raise ValueError("vocab_size must be an integer greater than 256")
+        vocab_size = int(vocab_size)
 
         # C arrays keep token IDs and linked positions compact for large
         # tokenizer samples. The vocabulary is limited to uint16 in pretraining.
@@ -504,7 +511,7 @@ class BPETokenizer:
                     f"Tokenizer merge IDs must be sequential; expected "
                     f"{expected_id}, found {new_id}"
                 )
-            if left >= new_id or right >= new_id:
+            if not (0 <= left < new_id) or not (0 <= right < new_id):
                 raise ValueError(
                     f"Tokenizer merge {index} references a token that is not "
                     "defined before the merge"
