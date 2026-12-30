@@ -261,3 +261,42 @@ def test_resolve_revalidates_legacy_config_objects():
 
     with pytest.raises(ValueError, match="Invalid GPT configuration.*n_head"):
         resolve_config(config)
+
+
+
+def test_rejects_checkpoint_with_non_mapping_model_payload(tmp_path):
+    import pytest
+
+    path = tmp_path / "invalid-model-payload.pt"
+    torch.save({
+        "model": ["not", "a", "state", "dictionary"],
+        "config": {
+            "vocab_size": 256,
+            "block_size": 32,
+            "n_layer": 1,
+            "n_head": 1,
+            "n_embd": 8,
+            "dropout": 0.0,
+            "bias": True,
+        },
+    }, path)
+
+    with pytest.raises(ValueError, match="state-dictionary mapping"):
+        load_model_checkpoint(path, "cpu")
+
+
+def test_load_model_state_dict_rejects_non_mapping_input():
+    import pytest
+
+    model = GPT(GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    ))
+    from checkpoint_utils import load_model_state_dict
+
+    with pytest.raises(TypeError, match="state-dictionary mapping"):
+        load_model_state_dict(model, [])

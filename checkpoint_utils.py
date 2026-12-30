@@ -8,6 +8,7 @@ import inspect
 import os
 import pickle
 import uuid
+from collections.abc import Mapping
 from copy import copy
 from pathlib import Path
 from typing import Any
@@ -163,6 +164,9 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
     from state dictionaries. Validate any legacy copies before dropping them,
     then keep strict loading for every learned parameter.
     """
+    if not isinstance(state_dict, Mapping):
+        raise TypeError("Checkpoint model weights must be a state-dictionary mapping")
+
     # A shallow copy preserves PyTorch's private state-dict version metadata.
     compatible_state = copy(state_dict)
     for layer_index, block in enumerate(model.transformer["h"]):
@@ -189,6 +193,8 @@ def load_model_checkpoint(
     checkpoint = read_checkpoint(path, device)
     if not isinstance(checkpoint, dict) or "model" not in checkpoint:
         raise ValueError("Checkpoint is missing its 'model' state dictionary")
+    if not isinstance(checkpoint["model"], Mapping):
+        raise ValueError("Checkpoint 'model' entry must be a state-dictionary mapping")
 
     config = resolve_config(checkpoint.get("config"))
     model = GPT(config).to(device)
