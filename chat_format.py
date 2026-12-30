@@ -28,6 +28,26 @@ DEFAULT_SYSTEM_PROMPT = (
     "Do not invent facts, sources, or capabilities."
 )
 
+# Structural markers are plain text in the current tokenizer. Escape their
+# exact spellings inside user/system/assistant content so content cannot be
+# confused with a role boundary or end-of-turn marker.
+CONTENT_MARKERS = (
+    SYSTEM_TOKEN,
+    USER_TOKEN,
+    ASSISTANT_TOKEN,
+    END_MESSAGE_TOKEN,
+    END_TURN_TOKEN,
+)
+
+
+def escape_content_markers(content: str) -> str:
+    """Escape structural marker spellings occurring inside message content."""
+    for marker in CONTENT_MARKERS:
+        content = content.replace(marker, marker.replace("<|", "<\\|", 1))
+    return content
+
+
+
 
 def validate_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
     """Validate and normalize a list of role/content messages."""
@@ -97,7 +117,13 @@ def encode_messages(
         role = message["role"]
         is_assistant = role == "assistant"
         _append(encoded, loss_mask, tokenizer, ROLE_TOKENS[role] + "\n", False)
-        _append(encoded, loss_mask, tokenizer, message["content"], is_assistant)
+        _append(
+            encoded,
+            loss_mask,
+            tokenizer,
+            escape_content_markers(message["content"]),
+            is_assistant,
+        )
         terminator = END_TURN_TOKEN if is_assistant else END_MESSAGE_TOKEN
         _append(encoded, loss_mask, tokenizer, terminator, is_assistant)
         _append(encoded, loss_mask, tokenizer, "\n", False)

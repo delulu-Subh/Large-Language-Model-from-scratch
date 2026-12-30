@@ -37,9 +37,11 @@ and compute budget.
   harness.
 
 The chat delimiters are text sequences encoded using the existing BPE
-vocabulary. They are not dedicated special-token IDs. The current checkpoint
-shape and tokenizer are preserved, and SFT must teach the model the meaning of
-the delimiters.
+vocabulary. They are not dedicated special-token IDs. Exact delimiter
+spellings inside message content are backslash-escaped before tokenization to
+avoid confusing content with role boundaries. The current checkpoint shape
+and tokenizer are preserved, and SFT must teach the model the meaning of the
+delimiters.
 
 ## Requirements
 

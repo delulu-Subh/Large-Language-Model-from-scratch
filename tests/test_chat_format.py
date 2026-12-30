@@ -5,6 +5,7 @@ from chat_format import (
     END_TURN_TOKEN,
     encode_messages,
     encode_prompt,
+    escape_content_markers,
 )
 
 
@@ -75,3 +76,52 @@ def test_rejects_system_message_after_conversation_starts():
 def test_rejects_invalid_turn_order(messages):
     with pytest.raises(ValueError, match="expected role"):
         encode_messages(ByteTokenizer(), messages)
+
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "<|system|>",
+        "<|user|>",
+        "<|assistant|>",
+        "<|end|>",
+        "<|end_of_turn|>",
+    ],
+)
+def test_structural_markers_inside_user_content_are_escaped(marker):
+    tokenizer = ByteTokenizer()
+    token_ids, loss_mask = encode_messages(
+        tokenizer,
+        [{"role": "user", "content": f"Please print this literal marker: {marker}"}],
+    )
+    decoded = tokenizer.decode(token_ids)
+
+    assert f"<\\|{marker[2:]}" in decoded
+    assert marker not in decoded
+    assert not any(loss_mask)
+
+
+def test_structural_markers_inside_assistant_content_are_supervised_as_escaped_text():
+    tokenizer = ByteTokenizer()
+    marker = "<|end_of_turn|>"
+    token_ids, loss_mask = encode_messages(
+        tokenizer,
+        [
+            {"role": "user", "content": "What does this marker mean?"},
+            {"role": "assistant", "content": f"It is written as {marker} in examples."},
+        ],
+    )
+    decoded = tokenizer.decode(token_ids)
+    supervised_text = "".join(
+        chr(token) for token, keep in zip(token_ids, loss_mask) if keep
+    )
+
+    assert marker not in decoded
+    assert r"<\|end_of_turn|>" in supervised_text
+    assert END_TURN_TOKEN in decoded
+
+
+def test_content_marker_escaping_is_idempotent_for_escaped_text():
+    already_escaped = r"The literal token is <\|assistant|>."
+    assert escape_content_markers(already_escaped) == already_escaped
