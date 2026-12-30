@@ -144,17 +144,46 @@ def evaluate(
     eval_batches: int,
     device: torch.device,
 ) -> float:
-    model.eval()
-    losses = []
-    for _ in range(eval_batches):
-        x, y = _sample_batch(dataset, batch_size, device)
-        _, loss = model(x, targets=y)
-        if loss is None or not torch.isfinite(loss):
-            raise RuntimeError("Validation loss is not finite")
-        losses.append(float(loss.item()))
-    model.train()
-    return sum(losses) / len(losses)
+    """Evaluate a fixed validation prefix without replacement sampling.
 
+    Loss is aggregated by supervised target-token count, not by averaging
+    batch means. This avoids overweighting short batches and makes repeated
+    validation runs deterministic when the model is in evaluation mode.
+    """
+    if batch_size < 1 or eval_batches < 1:
+        raise ValueError("batch_size and eval_batches must be positive")
+    was_training = model.training
+    model.eval()
+    weighted_loss = 0.0
+    supervised_tokens = 0
+    batch_count = 0
+
+    try:
+        for start in range(0, len(dataset), batch_size):
+            if batch_count >= eval_batches:
+                break
+            rows = [
+                dataset[index]
+                for index in range(start, min(start + batch_size, len(dataset)))
+            ]
+            x = torch.stack([row[0] for row in rows]).to(device)
+            y = torch.stack([row[1] for row in rows]).to(device)
+            token_count = int((y != -100).sum().item())
+            if token_count == 0:
+                continue
+
+            _, loss = model(x, targets=y)
+            if loss is None or not torch.isfinite(loss):
+                raise RuntimeError("Validation loss is not finite")
+            weighted_loss += float(loss.item()) * token_count
+            supervised_tokens += token_count
+            batch_count += 1
+    finally:
+        model.train(was_training)
+
+    if supervised_tokens == 0:
+        raise RuntimeError("Validation dataset contains no supervised assistant tokens")
+    return weighted_loss / supervised_tokens
 
 def train(args: argparse.Namespace) -> None:
     from dataclasses import asdict
