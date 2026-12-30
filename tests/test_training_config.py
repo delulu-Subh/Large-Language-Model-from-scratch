@@ -220,6 +220,19 @@ def test_config_rejects_colliding_pretraining_paths(first, second, path):
         config.validate()
 
 
+def test_config_rejects_collision_with_pretraining_staging_path():
+    from config import Config
+
+    config = Config()
+    config.paths.raw_text = f"{config.paths.train_bin}.tmp"
+
+    with pytest.raises(
+        ValueError,
+        match="raw_text and train_cache_staging paths must not refer to the same file",
+    ):
+        config.validate()
+
+
 def test_config_rejects_pretraining_manifest_path_collision():
     from config import Config
 

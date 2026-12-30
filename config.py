@@ -250,11 +250,25 @@ class Config:
         manifest_path = os.path.normcase(
             str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
         )
-        for name, resolved_path in resolved_paths.items():
-            if manifest_path == resolved_path:
-                raise ValueError(
-                    f"{name} path must not overwrite the pretraining manifest"
-                )
+        all_paths = {
+            **resolved_paths,
+            "manifest": manifest_path,
+        }
+        staging_paths = {
+            "token_cache_staging": f"{resolved_paths['train_bin']}.all.tmp",
+            "train_cache_staging": f"{resolved_paths['train_bin']}.tmp",
+            "val_cache_staging": f"{resolved_paths['val_bin']}.tmp",
+            "manifest_staging": f"{manifest_path}.tmp",
+        }
+        all_paths.update(staging_paths)
+
+        names = list(all_paths)
+        for index, name in enumerate(names):
+            for other_name in names[index + 1:]:
+                if all_paths[name] == all_paths[other_name]:
+                    raise ValueError(
+                        f"{name} and {other_name} paths must not refer to the same file"
+                    )
 
         if not isinstance(self.preset, str):
             raise ValueError("preset must be a string")
