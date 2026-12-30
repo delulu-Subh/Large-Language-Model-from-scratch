@@ -22,14 +22,38 @@ def _trim_history(
     block_size: int,
     max_new_tokens: int,
 ) -> list[dict[str, str]]:
-    """Drop oldest complete turns until the prompt leaves generation room."""
+    """Trim old turns and reserve as much response room as the latest prompt allows.
+
+    max_new_tokens is an upper bound. The system prompt and latest user message
+    are never discarded; when they are long, the available generation budget
+    is reduced to the remaining context window.
+    """
     if max_new_tokens < 1:
         raise ValueError("max_new_tokens must be positive")
     if block_size < 2:
         raise ValueError("Model context window must be at least 2 tokens")
-    reserved = min(max_new_tokens, block_size - 1)
-    prompt_budget = block_size - reserved
+    if not messages:
+        raise ValueError("At least one user message is required")
+
     candidate = [dict(message) for message in messages]
+    system = (
+        candidate[:1]
+        if candidate and candidate[0]["role"] == "system"
+        else []
+    )
+    latest_message = candidate[-1:]
+    minimum_prompt = system + latest_message
+    minimum_prompt_tokens = len(encode_prompt(tokenizer, minimum_prompt))
+    available_generation_tokens = block_size - minimum_prompt_tokens
+    if available_generation_tokens < 1:
+        raise ValueError(
+            "The system instructions and latest user message leave no room "
+            f"for generation in the {block_size}-token context window. "
+            "Shorten the prompt or system instructions."
+        )
+
+    reserved = min(max_new_tokens, available_generation_tokens)
+    prompt_budget = block_size - reserved
 
     while len(encode_prompt(tokenizer, candidate)) > prompt_budget:
         system = (

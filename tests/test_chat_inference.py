@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import torch
+import pytest
 from torch import nn
 
 from chat import _apply_top_p, _trim_history, generate_reply, iter_reply_chunks
@@ -216,3 +217,41 @@ def test_greedy_decoding_uses_argmax_on_tied_logits():
         greedy=True,
     )
     assert first == second == "A"
+
+
+def test_history_trimming_reduces_response_budget_for_long_latest_prompt():
+    tokenizer = ByteTokenizer()
+    messages = [
+        {"role": "system", "content": "S" * 10},
+        {"role": "user", "content": "old question"},
+        {"role": "assistant", "content": "old answer"},
+        {"role": "user", "content": "latest " * 20},
+    ]
+    block_size = 160
+    trimmed = _trim_history(
+        messages,
+        tokenizer,
+        block_size=block_size,
+        max_new_tokens=120,
+    )
+    from chat_format import encode_prompt
+    minimum_prompt = encode_prompt(
+        tokenizer,
+        [messages[0], messages[-1]],
+    )
+    trimmed_prompt = encode_prompt(tokenizer, trimmed)
+
+    assert trimmed[0] == messages[0]
+    assert trimmed[-1] == messages[-1]
+    assert len(trimmed_prompt) <= block_size - 1
+    assert len(trimmed_prompt) == len(minimum_prompt)
+
+
+def test_history_trimming_rejects_prompt_that_fills_context_window():
+    tokenizer = ByteTokenizer()
+    messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "x" * 200},
+    ]
+    with pytest.raises(ValueError, match="leave no room for generation"):
+        _trim_history(messages, tokenizer, block_size=64, max_new_tokens=32)
