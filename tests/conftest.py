@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import random
 import torch
 
 from train import _available_mps_rng_backend
@@ -12,6 +13,7 @@ from train import _available_mps_rng_backend
 @pytest.fixture
 def preserve_global_rng_state():
     """Restore NumPy, CPU, CUDA and MPS RNG state after a test."""
+    python_state = random.getstate()
     numpy_state = np.random.get_state()
     cpu_state = torch.get_rng_state()
     cuda_states = (
@@ -25,6 +27,7 @@ def preserve_global_rng_state():
     try:
         yield
     finally:
+        random.setstate(python_state)
         np.random.set_state(numpy_state)
         torch.set_rng_state(cpu_state)
         if cuda_states is not None:
