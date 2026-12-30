@@ -214,7 +214,8 @@ Run the Python suite:
     python -m pytest -q
 
 The GitHub Actions workflow checks Python 3.11 and 3.12 on Linux, Python 3.12
-on Windows, and the frontend TypeScript/Vite production build.
+and 3.13 on Windows, the frontend TypeScript/Vite production build, and the
+Docker Compose configuration.
 
 ## Current limitations and next milestones
 
