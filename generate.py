@@ -30,10 +30,12 @@ What "generating" means, in plain English:
 
 import os
 import argparse
+import codecs
 import torch
 
-from model import GPT, GPTConfig
+from model import GPT
 from tokenizer import BPETokenizer
+from checkpoint_utils import load_model_checkpoint
 
 
 # ===========================================================================
@@ -54,47 +56,14 @@ DEVICE = "cuda" if torch.cuda.is_available() else \
 # ===========================================================================
 
 def load_model(checkpoint_path: str, device: str) -> GPT:
-    """
-    Rebuild the GPT model from a saved checkpoint.
-
-    The checkpoint stores:
-      - model weights  (state_dict)
-      - the config used to originally build the model  (GPTConfig)
-
-    We reconstruct the exact same architecture from config, then load
-    the saved weights into it.
-
-    Args:
-        checkpoint_path : path to checkpoint.pt (saved by train.py)
-        device          : "cuda", "mps", or "cpu"
-
-    Returns:
-        model in evaluation mode (dropout turned off)
-    """
+    """Load a trusted MiniGPT checkpoint with restricted deserialization."""
     print(f"Loading checkpoint from {checkpoint_path} ...")
-
-    # map_location ensures the checkpoint loads onto the right device
-    # even if it was saved on a GPU and you're now on CPU (or vice versa).
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-
-    # Rebuild the model architecture from the saved config
-    config = checkpoint["config"]
-    model  = GPT(config).to(device)
-
-    # Load the saved weights
-    model.load_state_dict(checkpoint["model"])
-
-    # Switch to eval mode:
-    #   - Disables dropout (we want deterministic behaviour at inference)
-    #   - Tells BatchNorm layers to use running statistics (not batch stats)
-    model.eval()
-
-    step     = checkpoint.get("step",     "?")
+    model, checkpoint = load_model_checkpoint(checkpoint_path, device)
+    step = checkpoint.get("step", "?")
     val_loss = checkpoint.get("val_loss", "?")
-    print(f"  Loaded model  (trained for {step} steps, val_loss={val_loss})")
+    print(f"  Loaded model (trained for {step} steps, val_loss={val_loss})")
     print(f"  Parameters: {model.num_parameters():,}")
     return model
-
 
 # ===========================================================================
 # 2.  LOAD TOKENIZER
@@ -184,6 +153,13 @@ def generate_text(
     """
     device = next(model.parameters()).device
 
+    if max_tokens < 1:
+        raise ValueError("max_tokens must be positive")
+    if temperature <= 0:
+        raise ValueError("temperature must be greater than zero")
+    if top_k is not None and top_k < 1:
+        raise ValueError("top_k must be positive")
+
     # ── Encode the prompt ─────────────────────────────────────────────
     idx = encode_prompt(prompt, tokenizer, str(device))
     prompt_length = idx.size(1)
@@ -240,8 +216,16 @@ def generate_streaming(
     from torch.nn import functional as F
     import math
 
+    if max_tokens < 1:
+        raise ValueError("max_tokens must be positive")
+    if temperature <= 0:
+        raise ValueError("temperature must be greater than zero")
+    if top_k is not None and top_k < 1:
+        raise ValueError("top_k must be positive")
+
     device = next(model.parameters()).device
     idx    = encode_prompt(prompt, tokenizer, str(device))
+    text_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     # Print the prompt first (so the output looks continuous)
     print(prompt, end="", flush=True)
@@ -270,12 +254,18 @@ def generate_streaming(
             next_token = torch.multinomial(probs, num_samples=1)  # (1, 1)
 
             # Decode just this one token and print it immediately
-            token_str = tokenizer.decode([next_token.item()])
-            print(token_str, end="", flush=True)
+            token_id = int(next_token.item())
+            token_bytes = tokenizer.vocab[token_id]
+            token_str = text_decoder.decode(token_bytes, final=False)
+            if token_str:
+                print(token_str, end="", flush=True)
 
             # Append to running sequence
             idx = torch.cat([idx, next_token], dim=1)
 
+    final_text = text_decoder.decode(b"", final=True)
+    if final_text:
+        print(final_text, end="", flush=True)
     print()   # newline at the end
 
 
@@ -413,6 +403,17 @@ if __name__ == "__main__":
     print(f"Using device: {DEVICE}\n")
     model     = load_model(args.checkpoint, DEVICE)
     tokenizer = load_tokenizer(args.tokenizer)
+    if len(tokenizer) != model.config.vocab_size:
+        raise ValueError(
+            f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
+            f"vocabulary ({model.config.vocab_size})"
+        )
+    if args.tokens < 1:
+        raise SystemExit("--tokens must be positive")
+    if args.temp <= 0:
+        raise SystemExit("--temp must be greater than zero")
+    if args.top_k < 1:
+        raise SystemExit("--top_k must be positive")
 
     # ── One-shot or interactive ───────────────────────────────────────
     if args.prompt is not None:
