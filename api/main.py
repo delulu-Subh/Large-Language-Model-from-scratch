@@ -73,7 +73,10 @@ def create_app(
                 application.state.runtime_error = (
                     f"{type(exc).__name__}: {exc}"
                 )
-        yield
+        try:
+            yield
+        finally:
+            store.close()
 
     application = FastAPI(
         title="MiniGPT API",

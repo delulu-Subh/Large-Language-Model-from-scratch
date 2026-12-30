@@ -18,7 +18,11 @@ class SQLiteConversationStore:
     """Small, file-backed conversation store for a single local user."""
 
     def __init__(self, database_path: str | Path) -> None:
-        self.database_path = str(database_path)
+        self.database_path = (
+            str(database_path)
+            if str(database_path) == ":memory:"
+            else str(Path(database_path).expanduser())
+        )
         self._uri = self.database_path == ":memory:"
         self._connect_target = (
             f"file:minigpt-{uuid.uuid4().hex}?mode=memory&cache=shared"

@@ -41,3 +41,42 @@ def test_dataset_requires_assistant_targets():
         assert "No assistant training targets" in str(exc)
     else:
         raise AssertionError("Expected an error for user-only data")
+
+
+
+def test_long_conversation_uses_overlapping_context_windows():
+    class Tokenizer:
+        def encode(self, text):
+            return list(text.encode("utf-8"))
+
+    examples = [{
+        "messages": [
+            {"role": "user", "content": "Question " * 60},
+            {"role": "assistant", "content": "Answer " * 100},
+        ]
+    }]
+    block_size = 128
+    dataset = AssistantOnlySFTDataset(examples, Tokenizer(), block_size=block_size)
+
+    assert len(dataset) > 2
+    for input_ids, labels in dataset:
+        assert input_ids.shape == (block_size,)
+        assert labels.shape == (block_size,)
+        assert torch.all(labels[labels != -100] >= 0)
+
+
+def test_conversation_validation_split_is_deterministic_and_disjoint():
+    from sft import split_examples
+
+    examples = [
+        {"messages": [{"role": "user", "content": str(index)}]}
+        for index in range(20)
+    ]
+    train_a, val_a = split_examples(examples, val_split=0.2, seed=42)
+    train_b, val_b = split_examples(examples, val_split=0.2, seed=42)
+
+    assert train_a == train_b
+    assert val_a == val_b
+    assert not ({item["messages"][0]["content"] for item in train_a}
+                & {item["messages"][0]["content"] for item in val_a})
+    assert len(train_a) + len(val_a) == len(examples)
