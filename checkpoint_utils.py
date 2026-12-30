@@ -1,0 +1,80 @@
+"""Safe, backwards-compatible loading helpers for MiniGPT checkpoints."""
+
+from __future__ import annotations
+
+import pickle
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from model import GPT, GPTConfig
+
+
+def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, Any]:
+    """Load tensor-only checkpoints, allow-listing the legacy GPTConfig class.
+
+    Older project checkpoints stored a GPTConfig dataclass object. New
+    checkpoints store that configuration as a plain dictionary. We use
+    PyTorch's restricted weights-only loader in both cases.
+    """
+    checkpoint_path = Path(path)
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
+
+    kwargs = {"map_location": device}
+    try:
+        return torch.load(checkpoint_path, weights_only=True, **kwargs)
+    except TypeError:
+        # Compatibility with PyTorch versions predating weights_only.
+        # Only load checkpoints obtained from this trusted project.
+        return torch.load(checkpoint_path, **kwargs)
+    except pickle.UnpicklingError:
+        safe_globals = getattr(torch.serialization, "safe_globals", None)
+        if safe_globals is None:
+            raise RuntimeError(
+                "This checkpoint uses the legacy GPTConfig object, but this "
+                "PyTorch version cannot safely allow-list it. Upgrade PyTorch "
+                "or convert the checkpoint in a trusted environment."
+            )
+        try:
+            with safe_globals([GPTConfig]):
+                return torch.load(
+                    checkpoint_path, weights_only=True, **kwargs
+                )
+        except Exception as exc:
+            raise RuntimeError(
+                "Could not safely load this checkpoint. Verify that it was "
+                "created by this project and uses the current GPT architecture."
+            ) from exc
+
+
+def resolve_config(raw_config: Any) -> GPTConfig:
+    """Accept both legacy GPTConfig objects and new plain-dict configs."""
+    if isinstance(raw_config, GPTConfig):
+        return raw_config
+    if isinstance(raw_config, dict):
+        if "model" in raw_config and isinstance(raw_config["model"], dict):
+            raw_config = raw_config["model"]
+        try:
+            return GPTConfig(**raw_config)
+        except TypeError as exc:
+            raise ValueError(f"Invalid GPT configuration in checkpoint: {exc}") from exc
+    raise TypeError(
+        "Checkpoint config must be a GPTConfig object or a configuration dictionary"
+    )
+
+
+def load_model_checkpoint(
+    path: str | Path, device: str | torch.device
+) -> tuple[GPT, dict[str, Any]]:
+    """Reconstruct a GPT model and load its weights from a checkpoint."""
+    checkpoint = read_checkpoint(path, device)
+    if not isinstance(checkpoint, dict) or "model" not in checkpoint:
+        raise ValueError("Checkpoint is missing its 'model' state dictionary")
+
+    config = resolve_config(checkpoint.get("config"))
+    model = GPT(config).to(device)
+    model.load_state_dict(checkpoint["model"], strict=True)
+    model.eval()
+    return model, checkpoint

@@ -1,0 +1,228 @@
+"""Local conversational REPL powered only by this repository's own GPT model."""
+
+from __future__ import annotations
+
+import argparse
+import torch
+from torch.nn import functional as F
+
+from chat_format import (
+    DEFAULT_SYSTEM_PROMPT,
+    END_TURN_TOKEN,
+    encode_prompt,
+)
+from checkpoint_utils import load_model_checkpoint
+from tokenizer import BPETokenizer
+
+
+def _trim_history(
+    messages: list[dict[str, str]],
+    tokenizer: BPETokenizer,
+    block_size: int,
+    max_new_tokens: int,
+) -> list[dict[str, str]]:
+    """Drop oldest complete turns until the prompt leaves generation room."""
+    if max_new_tokens < 1:
+        raise ValueError("max_new_tokens must be positive")
+    reserved = min(max_new_tokens, max(1, block_size // 3))
+    prompt_budget = block_size - reserved
+    candidate = [dict(message) for message in messages]
+
+    while len(encode_prompt(tokenizer, candidate)) > prompt_budget:
+        system = (
+            candidate[:1]
+            if candidate and candidate[0]["role"] == "system"
+            else []
+        )
+        history = candidate[len(system):]
+        if len(history) <= 1:
+            raise ValueError(
+                "The system instructions and latest user message exceed the "
+                f"available context ({prompt_budget} tokens). Shorten the prompt."
+            )
+        if (
+            len(history) >= 2
+            and history[0]["role"] == "user"
+            and history[1]["role"] == "assistant"
+        ):
+            del history[:2]
+        else:
+            del history[0]
+        candidate = system + history
+
+    return candidate
+
+
+def _apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
+    if not 0.0 < top_p <= 1.0:
+        raise ValueError("top_p must be in the interval (0, 1]")
+    if top_p == 1.0:
+        return logits
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+    cumulative_probs = F.softmax(sorted_logits, dim=-1).cumsum(dim=-1)
+    remove = cumulative_probs > top_p
+    remove[..., 1:] = remove[..., :-1].clone()
+    remove[..., 0] = False
+    indices_to_remove = torch.zeros_like(remove).scatter(
+        -1, sorted_indices, remove
+    )
+    return logits.masked_fill(indices_to_remove, float("-inf"))
+
+
+@torch.inference_mode()
+def generate_reply(
+    model: torch.nn.Module,
+    tokenizer: BPETokenizer,
+    messages: list[dict[str, str]],
+    *,
+    max_new_tokens: int = 96,
+    temperature: float = 0.7,
+    top_k: int = 40,
+    top_p: float = 0.9,
+) -> str:
+    """Generate one assistant turn and stop at the learned end-turn marker."""
+    if max_new_tokens < 1:
+        raise ValueError("max_new_tokens must be positive")
+    if temperature <= 0:
+        raise ValueError("temperature must be greater than zero")
+    if top_k < 0:
+        raise ValueError("top_k must be zero (disabled) or positive")
+
+    device = next(model.parameters()).device
+    prompt_ids = encode_prompt(tokenizer, messages)
+    block_size = model.config.block_size
+    if len(prompt_ids) >= block_size:
+        raise ValueError("Prompt leaves no room for generation; shorten the conversation")
+
+    generation_budget = min(max_new_tokens, block_size - len(prompt_ids))
+    if generation_budget < 1:
+        raise ValueError("Prompt leaves no room for generation")
+
+    stop_ids = tokenizer.encode(END_TURN_TOKEN)
+    if not stop_ids:
+        raise RuntimeError("Tokenizer produced no tokens for the assistant end marker")
+
+    generated: list[int] = []
+    sequence = torch.tensor([prompt_ids], dtype=torch.long, device=device)
+
+    for _ in range(generation_budget):
+        model_input = sequence[:, -block_size:]
+        logits, _ = model(model_input)
+        next_logits = logits[:, -1, :] / temperature
+
+        if top_k:
+            cutoff = torch.topk(
+                next_logits, min(top_k, next_logits.size(-1))
+            ).values[:, -1]
+            next_logits = next_logits.masked_fill(
+                next_logits < cutoff.unsqueeze(-1), float("-inf")
+            )
+        next_logits = _apply_top_p(next_logits, top_p)
+        probabilities = F.softmax(next_logits, dim=-1)
+        next_token = torch.multinomial(probabilities, num_samples=1)
+        token_id = int(next_token.item())
+        generated.append(token_id)
+        sequence = torch.cat((sequence, next_token), dim=1)
+
+        if (
+            len(generated) >= len(stop_ids)
+            and generated[-len(stop_ids):] == stop_ids
+        ):
+            generated = generated[:-len(stop_ids)]
+            break
+
+    return tokenizer.decode(generated).strip()
+
+
+def run_chat(args: argparse.Namespace) -> None:
+    device = torch.device(
+        args.device or (
+            "cuda" if torch.cuda.is_available()
+            else "mps" if torch.backends.mps.is_available()
+            else "cpu"
+        )
+    )
+    model, checkpoint = load_model_checkpoint(args.checkpoint, device)
+    tokenizer = BPETokenizer.load(args.tokenizer)
+    if len(tokenizer) != model.config.vocab_size:
+        raise ValueError(
+            f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
+            f"vocabulary ({model.config.vocab_size})"
+        )
+
+    print("MiniGPT local chat")
+    print(f"Model parameters: {model.num_parameters():,} | Device: {device}")
+    print(f"Checkpoint step: {checkpoint.get('step', 'unknown')}")
+    print("Commands: /reset, /exit")
+    print("No hosted LLM API is used. Response quality depends on model training.\n")
+
+    system_prompt = args.system_prompt
+    messages = [{"role": "system", "content": system_prompt}]
+    while True:
+        try:
+            user_text = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nSession ended.")
+            break
+        if not user_text:
+            continue
+        if user_text.lower() in {"/exit", "/quit"}:
+            print("Session ended.")
+            break
+        if user_text.lower() == "/reset":
+            messages = [{"role": "system", "content": system_prompt}]
+            print("Conversation context cleared.\n")
+            continue
+
+        messages.append({"role": "user", "content": user_text})
+        try:
+            context = _trim_history(
+                messages, tokenizer, model.config.block_size, args.max_new_tokens
+            )
+            reply = generate_reply(
+                model,
+                tokenizer,
+                context,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                top_k=args.top_k,
+                top_p=args.top_p,
+            )
+        except (ValueError, RuntimeError) as exc:
+            messages.pop()
+            print(f"MiniGPT: {exc}\n")
+            continue
+
+        if not reply:
+            reply = (
+                "I could not produce a response. The current checkpoint may "
+                "not be instruction-tuned yet."
+            )
+        messages = context + [{"role": "assistant", "content": reply}]
+        print(f"MiniGPT: {reply}\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Chat with your local MiniGPT checkpoint"
+    )
+    parser.add_argument("--checkpoint", default="checkpoint_50mb.pt")
+    parser.add_argument("--tokenizer", default="tokenizer.json")
+    parser.add_argument("--max-new-tokens", type=int, default=96)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--top-k", type=int, default=40)
+    parser.add_argument("--top-p", type=float, default=0.9)
+    parser.add_argument("--system-prompt", default=DEFAULT_SYSTEM_PROMPT)
+    parser.add_argument("--device", default=None)
+    return parser
+
+
+if __name__ == "__main__":
+    arguments = build_parser().parse_args()
+    if arguments.max_new_tokens < 1:
+        raise SystemExit("--max-new-tokens must be positive")
+    if arguments.top_k < 0:
+        raise SystemExit("--top-k must be zero (disabled) or positive")
+    if not 0.0 < arguments.top_p <= 1.0:
+        raise SystemExit("--top-p must be in the interval (0, 1]")
+    run_chat(arguments)
