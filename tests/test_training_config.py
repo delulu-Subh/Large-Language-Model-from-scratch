@@ -317,7 +317,7 @@ def test_config_rejects_vocab_size_that_overflows_uint16_cache():
     assert maximum.model.vocab_size == 65536
 
 
-def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences(, preserve_global_rng_state):
+def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences(preserve_global_rng_state):
     import numpy as np
     import torch
 
@@ -743,7 +743,7 @@ def test_config_rejects_negative_clipping_and_negative_temperature():
         config.validate()
 
 
-def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng(, preserve_global_rng_state):
+def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng(preserve_global_rng_state):
     import numpy as np
 
     original_numpy_state = np.random.get_state()
@@ -765,7 +765,7 @@ def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng(, preserve_glob
         torch.set_rng_state(original_torch_state)
 
 
-def test_positive_pretraining_seed_reinitializes_numpy_and_torch_rng(, preserve_global_rng_state):
+def test_positive_pretraining_seed_reinitializes_numpy_and_torch_rng(preserve_global_rng_state):
     import numpy as np
 
     original_numpy_state = np.random.get_state()
