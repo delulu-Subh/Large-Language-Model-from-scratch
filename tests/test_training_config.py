@@ -256,6 +256,19 @@ def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, mo
     np.random.seed(1937)
     torch.manual_seed(9271)
     train.save_checkpoint(model, optimizer, step=4, val_loss=1.25)
+
+    # Add the deterministic mask buffers present in pre-optimization
+    # checkpoints so the training-resume path exercises legacy compatibility.
+    legacy_checkpoint = torch.load(
+        checkpoint_path, map_location="cpu", weights_only=True
+    )
+    legacy_checkpoint["model"] = dict(legacy_checkpoint["model"])
+    for layer_index, block in enumerate(model.transformer["h"]):
+        legacy_checkpoint["model"][
+            f"transformer.h.{layer_index}.attn.mask"
+        ] = block.attn.mask.float().clone()
+    torch.save(legacy_checkpoint, checkpoint_path)
+
     expected_numpy = np.random.randint(0, 2**31, size=8).tolist()
     expected_torch = torch.randint(0, 2**31, (8,)).tolist()
 
