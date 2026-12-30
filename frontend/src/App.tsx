@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -222,8 +221,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("minigpt-generation-settings", JSON.stringify(settings));
   }, [settings]);
-
-  const filteredConversations = conversations;
 
   const openConversation = (id: string) => {
     if (loading) return;
@@ -648,12 +645,12 @@ export default function App() {
         </div>
 
         <div className="conversation-list">
-          {filteredConversations.length === 0 ? (
+          {conversations.length === 0 ? (
             <div className="no-conversations">
               {search ? "No matching conversations" : "Your conversations will appear here."}
             </div>
           ) : (
-            filteredConversations.map((conversation) => (
+            conversations.map((conversation) => (
               <div
                 className={`conversation-item ${activeId === conversation.id ? "active" : ""}`}
                 key={conversation.id}

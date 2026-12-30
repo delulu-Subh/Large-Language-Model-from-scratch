@@ -329,9 +329,14 @@ def test_rename_and_delete_reject_active_conversation_generation(tmp_path):
             f"/api/conversations/{conversation_id}",
             json={"title": "Do not rename during generation"},
         )
+        archived = client.patch(
+            f"/api/conversations/{conversation_id}/archive",
+            json={"archived": True},
+        )
         deleted = client.delete(f"/api/conversations/{conversation_id}")
 
         assert renamed.status_code == 409
+        assert archived.status_code == 409
         assert deleted.status_code == 409
         assert client.get(f"/api/conversations/{conversation_id}").status_code == 200
 

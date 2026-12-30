@@ -29,8 +29,9 @@ and compute budget.
 - Local multi-turn inference with top-k/top-p sampling, history truncation,
   end-of-turn stopping, and UTF-8-safe streaming.
 - FastAPI service, SQLite conversation persistence, and Server-Sent Events.
-- React + TypeScript chat interface with history search, rename/delete,
-  Markdown and code highlighting, copy, edit/resend, regenerate, stop, and
+- React + TypeScript chat interface with full-text conversation search,
+  rename/delete/archive/restore, Markdown and code highlighting, copy,
+  edit/resend, regenerate, stop, per-session system instructions, and
   generation settings.
 - Checkpoint/hardware inspection and a reference-based assistant evaluation
   harness.
