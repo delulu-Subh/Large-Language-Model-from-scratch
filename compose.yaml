@@ -7,12 +7,13 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      MINIGPT_CHECKPOINT: /app/checkpoint_50mb.pt
-      MINIGPT_TOKENIZER: /app/tokenizer.json
+      MINIGPT_CHECKPOINT: ${MINIGPT_CHECKPOINT:-/app/checkpoint_50mb.pt}
+      MINIGPT_TOKENIZER: ${MINIGPT_TOKENIZER:-/app/tokenizer.json}
       MINIGPT_DB_PATH: /data/minigpt.sqlite3
-      MINIGPT_DEVICE: cpu
+      MINIGPT_DEVICE: ${MINIGPT_DEVICE:-cpu}
     volumes:
       - minigpt-data:/data
+      - ./artifacts:/models:ro
     restart: unless-stopped
     healthcheck:
       test:

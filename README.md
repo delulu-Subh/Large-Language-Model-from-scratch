@@ -177,7 +177,18 @@ Build and start:
 
 Open http://127.0.0.1:8000. The published port is bound to localhost only.
 Conversation history survives container replacement in the
-`minigpt-data` volume.
+`minigpt-data` volume. The host `artifacts/` directory is mounted read-only
+at `/models`, so a locally fine-tuned checkpoint can be selected without
+rebuilding the image.
+
+To use an SFT checkpoint, copy `.env.example` to `.env` and set:
+
+    MINIGPT_CHECKPOINT=/models/minigpt-sft.pt
+    MINIGPT_TOKENIZER=/app/tokenizer.json
+
+Then rebuild/recreate the container:
+
+    docker compose up -d --force-recreate
 
 Stop the application:
 
