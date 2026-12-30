@@ -28,6 +28,7 @@ Usage:
     tok2 = BPETokenizer.load("my_tokenizer.json")
 """
 
+import heapq
 import json
 import re
 from collections import defaultdict
@@ -171,44 +172,69 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def encode(self, text: str) -> list[int]:
+        """Convert text to token IDs using merge-rank priority.
+
+        A min-heap applies the lowest-rank available BPE merge first. Linked
+        predecessor/successor arrays let us update only the two neighbours
+        affected by each merge, avoiding a full sequence scan for every rank.
+        This preserves the tokenizer's existing global byte-level merge order.
         """
-        Convert a string into a list of token IDs using the learned merges.
+        token_ids = list(text.encode("utf-8"))
+        length = len(token_ids)
+        if length < 2 or not self.merges:
+            return token_ids
 
-        Process:
-          1. Convert text → raw bytes (list of ints 0-255)
-          2. Apply every merge rule in the order they were learned
-             (earlier merges = higher priority)
+        previous = [index - 1 for index in range(length)]
+        following = [index + 1 for index in range(length)]
+        following[-1] = -1
+        alive = bytearray(b"\x01") * length
 
-        Args:
-            text : any string
+        # Heap entries are (merge_rank, left_node_index). Stale entries are
+        # discarded after checking the current linked-list adjacency.
+        candidates: list[tuple[int, int]] = []
+        for index in range(length - 1):
+            rank = self.merges.get((token_ids[index], token_ids[index + 1]))
+            if rank is not None:
+                heapq.heappush(candidates, (rank, index))
 
-        Returns:
-            list of integer token IDs
-        """
-        # Start from raw bytes
-        ids: list[int] = list(text.encode("utf-8"))
+        while candidates:
+            rank, left = heapq.heappop(candidates)
+            if not alive[left]:
+                continue
 
-        # Apply merges in training order (sorted by new_id, which equals order)
-        # We need to keep applying merges until no more are possible.
-        while len(ids) >= 2:
-            # Get all current adjacent pairs
-            pair_counts = _get_pair_counts(ids)
+            right = following[left]
+            if right < 0 or not alive[right]:
+                continue
+            if self.merges.get((token_ids[left], token_ids[right])) != rank:
+                continue
 
-            # Find the pair that has a merge rule AND was learned earliest
-            # (smallest new_id = earliest learned = highest priority)
-            best_pair = min(
-                (p for p in pair_counts if p in self.merges),
-                key=lambda p: self.merges[p],   # sort by new_id (= merge order)
-                default=None,
-            )
+            before = previous[left]
+            after = following[right]
 
-            if best_pair is None:
-                break   # no more merges apply
+            # Merge left+right into the new token ID at the left node.
+            token_ids[left] = rank
+            alive[right] = 0
+            following[left] = after
+            if after >= 0:
+                previous[after] = left
 
-            new_id = self.merges[best_pair]
-            ids = _merge_pair(ids, best_pair, new_id)
+            # Only the two newly adjacent pairs can have changed.
+            if before >= 0:
+                new_rank = self.merges.get((token_ids[before], token_ids[left]))
+                if new_rank is not None:
+                    heapq.heappush(candidates, (new_rank, before))
+            if after >= 0:
+                new_rank = self.merges.get((token_ids[left], token_ids[after]))
+                if new_rank is not None:
+                    heapq.heappush(candidates, (new_rank, left))
 
-        return ids
+        # Node zero is never removed; every merge keeps its left node.
+        result: list[int] = []
+        index = 0
+        while index >= 0:
+            result.append(token_ids[index])
+            index = following[index]
+        return result
 
     # ------------------------------------------------------------------
     # 3. DECODE
