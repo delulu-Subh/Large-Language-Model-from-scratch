@@ -455,3 +455,27 @@ def test_config_from_dict_rejects_missing_sections_and_non_objects():
     del document["model"]
     with pytest.raises(ValueError, match="Invalid configuration document.*model"):
         Config.from_dict(document)
+
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value", "message"),
+    [
+        ("model", "n_layer", 1.5, "n_layer must be an integer"),
+        ("train", "batch_size", True, "batch_size must be an integer"),
+        ("train", "seed", 1.2, "seed must be an integer"),
+        ("generate", "top_k", False, "top_k must be an integer"),
+        ("model", "dropout", "0.1", "dropout must be numeric"),
+        ("model", "bias", 1, "bias must be a boolean"),
+        ("paths", "checkpoint", 12, "checkpoint path must be a string"),
+    ],
+)
+def test_config_from_dict_rejects_values_with_wrong_field_types(
+    section, field, value, message
+):
+    from config import Config
+
+    document = Config().to_dict()
+    document[section][field] = value
+    with pytest.raises(ValueError, match=message):
+        Config.from_dict(document)

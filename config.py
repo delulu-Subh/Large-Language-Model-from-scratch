@@ -37,6 +37,7 @@ import json
 import argparse
 import math
 from dataclasses import dataclass, field, asdict
+from numbers import Integral, Real
 from typing import Optional
 
 
@@ -160,6 +161,51 @@ class Config:
         """
         m = self.model
         t = self.train
+
+        integer_values = {
+            "vocab_size": m.vocab_size,
+            "block_size": m.block_size,
+            "n_layer": m.n_layer,
+            "n_head": m.n_head,
+            "n_embd": m.n_embd,
+            "batch_size": t.batch_size,
+            "max_iters": t.max_iters,
+            "warmup_iters": t.warmup_iters,
+            "lr_decay_iters": t.lr_decay_iters,
+            "eval_interval": t.eval_interval,
+            "save_interval": t.save_interval,
+            "eval_iters": t.eval_iters,
+            "log_interval": t.log_interval,
+            "seed": t.seed,
+            "max_new_tokens": self.generate.max_new_tokens,
+            "top_k": self.generate.top_k,
+        }
+        for name, value in integer_values.items():
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise ValueError(f"{name} must be an integer")
+
+        real_values = {
+            "dropout": m.dropout,
+            "learning rate": t.lr,
+            "minimum learning rate": t.min_lr,
+            "weight decay": t.weight_decay,
+            "gradient clipping norm": t.grad_clip,
+            "AdamW beta1": t.beta1,
+            "AdamW beta2": t.beta2,
+            "validation split": t.val_split,
+            "generation temperature": self.generate.temperature,
+        }
+        for name, value in real_values.items():
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise ValueError(f"{name} must be numeric")
+
+        if not isinstance(m.bias, bool):
+            raise ValueError("bias must be a boolean")
+        for name in ("data_dir", "raw_text", "train_bin", "val_bin", "tokenizer", "checkpoint", "log_file"):
+            if not isinstance(getattr(self.paths, name), str):
+                raise ValueError(f"{name} path must be a string")
+        if not isinstance(self.preset, str):
+            raise ValueError("preset must be a string")
 
         if m.n_head < 1 or m.n_layer < 1 or m.n_embd < 1:
             raise ValueError("n_layer, n_head, and n_embd must be positive")
