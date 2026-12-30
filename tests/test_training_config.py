@@ -328,3 +328,26 @@ def test_default_config_passes_finite_value_validation():
 
     assert config.model.vocab_size == 2000
     assert config.train.max_iters > 0
+
+
+def test_config_allows_documented_disabled_clipping_and_greedy_generation():
+    from config import Config
+
+    config = Config()
+    config.train.grad_clip = 0.0
+    config.generate.temperature = 0.0
+    config.validate()
+
+
+def test_config_rejects_negative_clipping_and_negative_temperature():
+    from config import Config
+
+    config = Config()
+    config.train.grad_clip = -0.1
+    with pytest.raises(ValueError, match="grad_clip cannot be negative"):
+        config.validate()
+
+    config = Config()
+    config.generate.temperature = -0.1
+    with pytest.raises(ValueError, match="temperature.*cannot be negative"):
+        config.validate()

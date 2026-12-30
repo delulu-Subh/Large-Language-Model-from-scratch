@@ -386,8 +386,10 @@ class GPT(nn.Module):
         Args:
             idx            : (1, T)  prompt token IDs
             max_new_tokens : how many tokens to generate
-            temperature    : > 1 = more random, < 1 = more focused (greedy at 0)
-            top_k          : if set, only sample from the top-k most likely tokens
+            temperature    : zero selects deterministic greedy argmax; positive
+                             values scale the sampling distribution.
+            top_k          : positive values keep the top-k tokens; zero/None
+                             disables top-k filtering.
 
         Returns:
             idx : (1, T + max_new_tokens)  prompt + generated tokens
@@ -396,10 +398,10 @@ class GPT(nn.Module):
             For each new token:
               1. Feed the current sequence through the model → logits
               2. Look at only the last token's logits (next-token prediction)
-              3. Apply temperature scaling
-              4. (Optional) keep only top-k logits
-              5. Sample from the resulting distribution
-              6. Append the sampled token to the sequence and repeat
+              3. Use argmax at temperature zero, otherwise scale logits.
+              4. (Optional) keep only top-k logits.
+              5. Sample from the filtered distribution.
+              6. Append the token and repeat.
         """
         if max_new_tokens < 0:
             raise ValueError("max_new_tokens must be non-negative")

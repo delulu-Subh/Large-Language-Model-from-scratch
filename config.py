@@ -197,8 +197,8 @@ class Config:
                 raise ValueError(f"{name} must be finite")
         if t.weight_decay < 0:
             raise ValueError("weight_decay cannot be negative")
-        if t.grad_clip <= 0:
-            raise ValueError("grad_clip must be positive")
+        if t.grad_clip < 0:
+            raise ValueError("grad_clip cannot be negative; use 0 to disable clipping")
         if not 0.0 <= t.beta1 < 1.0 or not 0.0 <= t.beta2 < 1.0:
             raise ValueError("AdamW beta1 and beta2 must be in [0, 1)")
         if t.warmup_iters < 0 or t.lr_decay_iters < 1:
@@ -230,10 +230,10 @@ class Config:
             raise ValueError("max_new_tokens must be positive")
         if self.generate.top_k < 0:
             raise ValueError("top_k must be zero (disabled) or positive")
-        if self.generate.temperature <= 0:
+        if self.generate.temperature < 0:
             raise ValueError(
-                f"temperature ({self.generate.temperature}) must be > 0. "
-                f"Use a very small value like 0.01 instead of 0 for near-greedy."
+                f"temperature ({self.generate.temperature}) cannot be negative; "
+                "use 0 for greedy decoding or a positive value for sampling."
             )
 
     # ------------------------------------------------------------------
