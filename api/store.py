@@ -212,6 +212,42 @@ class SQLiteConversationStore:
             ).fetchone()
         return self._message_dict(row)
 
+
+    def edit_user_message(
+        self, conversation_id: str, message_id: str, content: str
+    ) -> dict[str, Any] | None:
+        """Edit a user message and delete all later turns in that conversation."""
+        with self._session() as connection:
+            row = connection.execute(
+                """
+                SELECT rowid, * FROM messages
+                WHERE conversation_id = ? AND id = ?
+                """,
+                (conversation_id, message_id),
+            ).fetchone()
+            if row is None or row["role"] != "user":
+                return None
+
+            connection.execute(
+                """
+                DELETE FROM messages
+                WHERE conversation_id = ? AND rowid > ?
+                """,
+                (conversation_id, row["rowid"]),
+            )
+            connection.execute(
+                "UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?",
+                (content, message_id, conversation_id),
+            )
+            connection.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (_now(), conversation_id),
+            )
+            updated = connection.execute(
+                "SELECT * FROM messages WHERE id = ?", (message_id,)
+            ).fetchone()
+        return self._message_dict(updated)
+
     def delete_message(self, conversation_id: str, message_id: str) -> bool:
         """Delete a message only from the conversation that owns it."""
         with self._session() as connection:

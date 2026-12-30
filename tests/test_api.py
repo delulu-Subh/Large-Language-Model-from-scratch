@@ -193,3 +193,74 @@ def test_in_memory_store_keeps_schema_between_connections(tmp_path):
         assert store.list_messages(conversation["id"]) == []
     finally:
         store.close()
+
+
+
+def test_edit_user_message_truncates_later_turns_and_regenerates(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "edit-regenerate.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+
+        first = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Original question"},
+        )
+        assert [event for event, _ in parse_sse_frames(first.text)] == [
+            "token", "token", "done"
+        ]
+        first_user_id = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()[0]["id"]
+
+        client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "A later question"},
+        )
+        before_edit = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert len(before_edit) == 4
+
+        edited = client.patch(
+            f"/api/conversations/{conversation_id}/messages/{first_user_id}",
+            json={"content": "Corrected question"},
+        )
+        assert [event for event, _ in parse_sse_frames(edited.text)] == [
+            "token", "token", "done"
+        ]
+        after_edit = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in after_edit] == ["user", "assistant"]
+        assert after_edit[0]["content"] == "Corrected question"
+
+        regenerated = client.post(
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={"temperature": 0.7, "top_k": 20, "top_p": 0.9, "max_new_tokens": 32},
+        )
+        assert [event for event, _ in parse_sse_frames(regenerated.text)] == [
+            "token", "token", "done"
+        ]
+        after_regenerate = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert [message["role"] for message in after_regenerate] == ["user", "assistant"]
+        assert after_regenerate[0]["content"] == "Corrected question"
+        assert after_regenerate[1]["content"] == "Hello from MiniGPT."
+
+
+def test_regenerate_requires_completed_assistant_turn(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "empty-regenerate.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={},
+        )
+        assert response.status_code == 409

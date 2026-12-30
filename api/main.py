@@ -23,12 +23,19 @@ class RenameConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=100)
 
 
-class ChatRequest(BaseModel):
-    content: str = Field(min_length=1, max_length=12_000)
+class GenerationSettings(BaseModel):
     temperature: float = Field(default=0.7, gt=0.0, le=2.0)
     top_k: int = Field(default=40, ge=0, le=10_000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
     max_new_tokens: int = Field(default=128, ge=1, le=4096)
+
+
+class ChatRequest(GenerationSettings):
+    content: str = Field(min_length=1, max_length=12_000)
+
+
+class EditMessageRequest(GenerationSettings):
+    content: str = Field(min_length=1, max_length=12_000)
 
 
 def _sse(event: str, payload: dict[str, Any]) -> str:
@@ -96,6 +103,66 @@ def create_app(
                 detail="MiniGPT model is not available. Check the local checkpoint and tokenizer.",
             )
         return active
+
+
+    def stream_generation(
+        active: Any,
+        conversation_id: str,
+        request: GenerationSettings,
+        history: list[dict[str, str]],
+        rollback_message_id: str,
+    ) -> StreamingResponse:
+        """Stream a generated assistant turn and roll back an incomplete user turn."""
+        def event_stream() -> Iterator[str]:
+            generated: list[str] = []
+            completed = False
+            try:
+                for chunk in active.stream_reply(
+                    history,
+                    max_new_tokens=request.max_new_tokens,
+                    temperature=request.temperature,
+                    top_k=request.top_k,
+                    top_p=request.top_p,
+                ):
+                    generated.append(chunk)
+                    yield _sse("token", {"text": chunk})
+
+                assistant_content = "".join(generated).strip()
+                if not assistant_content:
+                    assistant_content = (
+                        "I could not produce a response. This checkpoint may "
+                        "need additional instruction fine-tuning."
+                    )
+                message = store.add_message(
+                    conversation_id, "assistant", assistant_content
+                )
+                updated_conversation = store.get_conversation(conversation_id)
+                completed = True
+                yield _sse(
+                    "done",
+                    {"message": message, "conversation": updated_conversation},
+                )
+            except GeneratorExit:
+                raise
+            except Exception:
+                logger.exception("MiniGPT generation failed")
+                yield _sse(
+                    "error",
+                    {"message": "Generation failed. Check the local model and server logs."},
+                )
+            finally:
+                if not completed:
+                    store.delete_message(conversation_id, rollback_message_id)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
 
     @application.get("/api/health")
     def health() -> dict[str, Any]:
@@ -190,61 +257,93 @@ def create_app(
             ],
             {"role": "user", "content": content},
         ]
+        return stream_generation(
+            active,
+            conversation_id,
+            request,
+            history,
+            pending_user_message["id"],
+        )
 
-        def event_stream() -> Iterator[str]:
-            generated: list[str] = []
-            completed = False
-            try:
-                for chunk in active.stream_reply(
-                    history,
-                    max_new_tokens=request.max_new_tokens,
-                    temperature=request.temperature,
-                    top_k=request.top_k,
-                    top_p=request.top_p,
-                ):
-                    generated.append(chunk)
-                    yield _sse("token", {"text": chunk})
+    @application.patch(
+        "/api/conversations/{conversation_id}/messages/{message_id}"
+    )
+    def edit_message(
+        conversation_id: str,
+        message_id: str,
+        request: EditMessageRequest,
+    ) -> StreamingResponse:
+        active = require_runtime()
+        if store.get_conversation(conversation_id) is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
 
-                assistant_content = "".join(generated).strip()
-                if not assistant_content:
-                    assistant_content = (
-                        "I could not produce a response. This checkpoint may "
-                        "need additional instruction fine-tuning."
-                    )
-                message = store.add_message(
-                    conversation_id, "assistant", assistant_content
-                )
-                updated_conversation = store.get_conversation(conversation_id)
-                completed = True
-                yield _sse(
-                    "done",
-                    {"message": message, "conversation": updated_conversation},
-                )
-            except GeneratorExit:
-                # The browser pressed Stop or navigated away. A user turn
-                # without an assistant completion must not poison the next
-                # alternating user/assistant message sequence.
-                raise
-            except Exception:
-                logger.exception("MiniGPT generation failed")
-                yield _sse(
-                    "error",
-                    {"message": "Generation failed. Check the local model and server logs."},
-                )
-            finally:
-                if not completed:
-                    store.delete_message(
-                        conversation_id, pending_user_message["id"]
-                    )
+        content = request.content.strip()
+        if not content:
+            raise HTTPException(status_code=422, detail="Message cannot be blank")
 
-        return StreamingResponse(
-            event_stream(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",
-                "Connection": "keep-alive",
-            },
+        edited = store.edit_user_message(conversation_id, message_id, content)
+        if edited is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User message not found in this conversation",
+            )
+
+        system_prompt = getattr(
+            active, "system_prompt",
+            "You are MiniGPT, a concise and careful conversational assistant.",
+        )
+        history = [
+            {"role": "system", "content": system_prompt},
+            *[
+                {"role": message["role"], "content": message["content"]}
+                for message in store.list_messages(conversation_id)
+            ],
+        ]
+        return stream_generation(
+            active, conversation_id, request, history, edited["id"]
+        )
+
+    @application.post("/api/conversations/{conversation_id}/regenerate")
+    def regenerate_response(
+        conversation_id: str,
+        request: GenerationSettings,
+    ) -> StreamingResponse:
+        active = require_runtime()
+        if store.get_conversation(conversation_id) is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        messages = store.list_messages(conversation_id)
+        if (
+            len(messages) < 2
+            or messages[-1]["role"] != "assistant"
+            or messages[-2]["role"] != "user"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="The conversation has no completed assistant response to regenerate",
+            )
+
+        last_user_id = messages[-2]["id"]
+        last_assistant_id = messages[-1]["id"]
+        if not store.delete_message(conversation_id, last_assistant_id):
+            raise HTTPException(
+                status_code=409,
+                detail="The previous assistant response could not be removed",
+            )
+
+        system_prompt = getattr(
+            active, "system_prompt",
+            "You are MiniGPT, a concise and careful conversational assistant.",
+        )
+        history = [
+            {"role": "system", "content": system_prompt},
+            *[
+                {"role": message["role"], "content": message["content"]}
+                for message in messages[:-1]
+            ],
+        ]
+        return stream_generation(
+            active, conversation_id, request, history, last_user_id
         )
 
     frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
