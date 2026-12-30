@@ -354,7 +354,7 @@ def test_mps_rng_state_is_portable_to_cpu_only_runtime(monkeypatch):
     assert train.restore_rng_state(state) is True
 
 
-def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
+def test_periodic_non_boundary_checkpoint_saves_pre_validation_rng(
     monkeypatch, tmp_path
 ):
     _source, _tokenizer, _train_bin, _val_bin, _manifest = configure_paths(
