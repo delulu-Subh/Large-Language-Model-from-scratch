@@ -344,6 +344,11 @@ def prepare_data() -> int:
         # Release mapped files before replacement; Windows otherwise refuses
         # to replace a file while its memory map is still open.
         clear_batch_cache()
+        # A manifest is the commit marker for the train/validation pair.
+        # Remove the old marker before replacing either file so an interrupted
+        # two-file replacement can never be mistaken for a complete cache.
+        if os.path.exists(MANIFEST_FILE):
+            os.remove(MANIFEST_FILE)
         os.replace(train_temporary, TRAIN_BIN)
         os.replace(val_temporary, VAL_BIN)
 

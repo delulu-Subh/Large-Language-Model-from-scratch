@@ -154,3 +154,29 @@ def test_prepare_data_rejects_existing_tokenizer_with_wrong_requested_vocab(
     monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 281)
     with pytest.raises(ValueError, match="Existing tokenizer has"):
         train.prepare_data()
+
+
+def test_interrupted_token_pair_replacement_removes_old_manifest(
+    monkeypatch, tmp_path
+):
+    import os
+
+    _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    train.prepare_data()
+    assert manifest.is_file()
+
+    train_bin.unlink()
+    real_replace = os.replace
+
+    def fail_validation_replace(source_path, destination_path):
+        if os.path.abspath(destination_path) == os.path.abspath(val_bin):
+            raise OSError("simulated interrupted validation-token replacement")
+        return real_replace(source_path, destination_path)
+
+    monkeypatch.setattr(train.os, "replace", fail_validation_replace)
+    with pytest.raises(OSError, match="simulated interrupted"):
+        train.prepare_data()
+
+    assert not manifest.exists()

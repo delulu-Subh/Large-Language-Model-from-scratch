@@ -107,3 +107,22 @@ def test_atomic_checkpoint_save_can_be_loaded_and_leaves_no_temp_files(tmp_path)
     assert destination.is_file()
     assert list(destination.parent.glob("*.tmp")) == []
     assert list(destination.parent.glob(".*.tmp")) == []
+
+
+def test_atomic_save_failure_preserves_previous_checkpoint(tmp_path, monkeypatch):
+    import pytest
+    import checkpoint_utils
+
+    destination = tmp_path / "checkpoint.pt"
+    original = b"known-good-checkpoint"
+    destination.write_bytes(original)
+
+    def fail_save(*args, **kwargs):
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(checkpoint_utils.torch, "save", fail_save)
+    with pytest.raises(OSError, match="simulated disk failure"):
+        checkpoint_utils.save_checkpoint_atomic({"step": 2}, destination)
+
+    assert destination.read_bytes() == original
+    assert list(tmp_path.glob(".*.tmp")) == []
