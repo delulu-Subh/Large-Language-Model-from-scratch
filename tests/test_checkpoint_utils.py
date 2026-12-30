@@ -241,3 +241,23 @@ def test_legacy_checkpoint_without_tokenizer_fingerprint_is_unverified(tmp_path)
     tokenizer_path = tmp_path / "legacy-tokenizer.json"
     tokenizer_path.write_text('{"vocab": "legacy"}', encoding="utf-8")
     assert validate_tokenizer_checkpoint(tokenizer_path, {"step": 10}) is False
+
+
+
+def test_resolve_revalidates_legacy_config_objects():
+    import pytest
+
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    # Pickle-restored dataclass objects do not run __post_init__, and mutable
+    # legacy instances can also contain invalid values.
+    config.n_head = 0
+
+    with pytest.raises(ValueError, match="Invalid GPT configuration.*n_head"):
+        resolve_config(config)

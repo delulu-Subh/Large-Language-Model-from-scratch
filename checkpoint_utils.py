@@ -130,13 +130,25 @@ def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, A
 def resolve_config(raw_config: Any) -> GPTConfig:
     """Accept both legacy GPTConfig objects and new plain-dict configs."""
     if isinstance(raw_config, GPTConfig):
-        return raw_config
+        # Legacy checkpoints unpickle dataclass instances without rerunning
+        # __post_init__. Reconstruct through the constructor so validation also
+        # applies to older serialized objects.
+        try:
+            raw_config = {
+                name: getattr(raw_config, name)
+                for name in GPTConfig.__dataclass_fields__
+            }
+        except AttributeError as exc:
+            raise ValueError(
+                f"Invalid legacy GPT configuration in checkpoint: {exc}"
+            ) from exc
+
     if isinstance(raw_config, dict):
         if "model" in raw_config and isinstance(raw_config["model"], dict):
             raw_config = raw_config["model"]
         try:
             return GPTConfig(**raw_config)
-        except TypeError as exc:
+        except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid GPT configuration in checkpoint: {exc}") from exc
     raise TypeError(
         "Checkpoint config must be a GPTConfig object or a configuration dictionary"
