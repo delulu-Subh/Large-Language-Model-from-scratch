@@ -88,3 +88,38 @@ curated dataset and short run to validate the pipeline before scaling up.
    inference engine.
 5. Add deployment, monitoring, safety controls, and reproducible release
    artifacts.
+
+
+## Run the local web application
+
+Install the Python dependencies from the repository root, then start the API:
+
+    python -m pip install -r requirements.txt
+    uvicorn api.main:app --host 127.0.0.1 --port 8000
+
+In a second terminal:
+
+    cd frontend
+    npm install
+    npm run dev
+
+Open http://127.0.0.1:5173. The Vite development server proxies /api requests
+to the local FastAPI service. The API loads checkpoint_50mb.pt and tokenizer.json
+by default. Override these paths with MINIGPT_CHECKPOINT and MINIGPT_TOKENIZER,
+or set MINIGPT_DEVICE to cpu, cuda, or mps.
+
+To serve a production frontend build from FastAPI:
+
+    cd frontend
+    npm install
+    npm run build
+    cd ..
+    uvicorn api.main:app --host 127.0.0.1 --port 8000
+
+The API persists conversation history in instance/minigpt.sqlite3 by default.
+Override this with MINIGPT_DB_PATH. This first web release is intended for local,
+single-user use only; it has no account or authentication layer. Keep the server
+bound to 127.0.0.1 and do not expose it to an untrusted network.
+
+The frontend loads only the local API and uses system fonts. No external
+language-model provider or remote inference service is configured.

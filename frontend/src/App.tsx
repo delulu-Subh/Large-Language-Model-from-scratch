@@ -110,6 +110,7 @@ export default function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const skipHistoryLoadRef = useRef<string | null>(null);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -139,6 +140,10 @@ export default function App() {
   useEffect(() => {
     if (!activeId) {
       setMessages([]);
+      return;
+    }
+    if (skipHistoryLoadRef.current === activeId) {
+      skipHistoryLoadRef.current = null;
       return;
     }
     let cancelled = false;
@@ -219,6 +224,7 @@ export default function App() {
         if (!created.ok) throw new Error(await readError(created));
         const conversation: Conversation = await created.json();
         conversationId = conversation.id;
+        skipHistoryLoadRef.current = conversationId;
         setActiveId(conversationId);
         setConversations((current) => [conversation, ...current]);
       }

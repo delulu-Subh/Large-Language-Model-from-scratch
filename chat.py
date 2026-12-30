@@ -187,7 +187,7 @@ def generate_reply(
         temperature=temperature,
         top_k=top_k,
         top_p=top_p,
-    ))
+    )).strip()
 
 
 def run_chat(args: argparse.Namespace) -> None:

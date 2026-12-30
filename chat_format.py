@@ -42,7 +42,7 @@ def validate_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, s
             raise TypeError(f"message {index} must be an object")
         role = message.get("role")
         content = message.get("content")
-        if role not in ROLE_TOKENS:
+        if not isinstance(role, str) or role not in ROLE_TOKENS:
             raise ValueError(
                 f"message {index} has unsupported role {role!r}; "
                 "expected system, user, or assistant"

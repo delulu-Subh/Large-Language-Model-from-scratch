@@ -10,3 +10,14 @@ data/*.bin
 data/sft/*.jsonl
 artifacts/
 train_log.txt
+
+# Local MiniGPT application files
+instance/*.sqlite3
+instance/*.sqlite3-shm
+instance/*.sqlite3-wal
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
+.ruff_cache/
+data/*.tmp
+checkpoint.pt
