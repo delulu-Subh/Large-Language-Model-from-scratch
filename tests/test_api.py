@@ -706,3 +706,40 @@ def test_api_rejects_non_finite_sampling_temperature(tmp_path):
             json={"content": "Hello", "temperature": float("nan")},
         )
         assert response.status_code == 422
+
+
+
+def test_conversation_export_returns_portable_json_attachment(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "conversation-export.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        sent = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Export this conversation."},
+        )
+        assert [event for event, _ in parse_sse_frames(sent.text)] == [
+            "token", "token", "done"
+        ]
+
+        exported = client.get(
+            f"/api/conversations/{conversation_id}/export"
+        )
+        assert exported.status_code == 200
+        assert exported.headers["content-type"].startswith("application/json")
+        assert "attachment;" in exported.headers["content-disposition"]
+        payload = exported.json()
+        assert payload["format"] == "minigpt-conversation"
+        assert payload["format_version"] == 1
+        assert payload["conversation"]["id"] == conversation_id
+        assert [message["role"] for message in payload["messages"]] == [
+            "user", "assistant"
+        ]
+        assert payload["messages"][0]["content"] == "Export this conversation."
+
+        missing = client.get(
+            "/api/conversations/not-found/export"
+        )
+        assert missing.status_code == 404
