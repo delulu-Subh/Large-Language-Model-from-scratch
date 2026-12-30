@@ -84,8 +84,23 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     args.seed = 7
     args.device = "cpu"
 
-    train(args)
+    original_clip_grad_norm = torch.nn.utils.clip_grad_norm_
+    strict_gradient_checks = []
 
+    def capture_strict_gradient_check(parameters, max_norm, **kwargs):
+        strict_gradient_checks.append(kwargs.get("error_if_nonfinite"))
+        return original_clip_grad_norm(parameters, max_norm, **kwargs)
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(
+        torch.nn.utils, "clip_grad_norm_", capture_strict_gradient_check
+    )
+    try:
+        train(args)
+    finally:
+        monkeypatch.undo()
+
+    assert strict_gradient_checks and all(strict_gradient_checks)
     assert output_path.is_file()
     fine_tuned, metadata = load_model_checkpoint(output_path, "cpu")
     assert fine_tuned.config.vocab_size == len(tokenizer)

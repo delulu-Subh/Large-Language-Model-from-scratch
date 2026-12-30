@@ -201,6 +201,17 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
 
     monkeypatch.setattr(train, "estimate_loss", capture_evaluation_boundary)
 
+    original_clip_grad_norm = torch.nn.utils.clip_grad_norm_
+    strict_gradient_checks = []
+
+    def capture_strict_gradient_check(parameters, max_norm, **kwargs):
+        strict_gradient_checks.append(kwargs.get("error_if_nonfinite"))
+        return original_clip_grad_norm(parameters, max_norm, **kwargs)
+
+    monkeypatch.setattr(
+        torch.nn.utils, "clip_grad_norm_", capture_strict_gradient_check
+    )
+
     _source, tokenizer_path, train_bin, val_bin, _manifest = configure_paths(
         monkeypatch, tmp_path
     )
@@ -244,6 +255,7 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         train.train(resume=False)
 
         assert checkpoint_path.is_file()
+        assert strict_gradient_checks and all(strict_gradient_checks)
         model, metadata = load_model_checkpoint(checkpoint_path, "cpu")
         tokenizer = BPETokenizer.load(str(tokenizer_path))
         assert model.config.block_size == 16
