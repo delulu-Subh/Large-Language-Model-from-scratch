@@ -121,16 +121,23 @@ export default function App() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const skipHistoryLoadRef = useRef<string | null>(null);
+  const conversationListRequestRef = useRef(0);
 
   const loadConversations = useCallback(async () => {
+    const requestId = ++conversationListRequestRef.current;
     try {
       const response = await fetch(
         `/api/conversations?archived=${showArchived}`
       );
       if (!response.ok) throw new Error(await readError(response));
-      setConversations(await response.json());
+      const rows: Conversation[] = await response.json();
+      if (requestId === conversationListRequestRef.current) {
+        setConversations(rows);
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load chat history.");
+      if (requestId === conversationListRequestRef.current) {
+        setError(reason instanceof Error ? reason.message : "Could not load chat history.");
+      }
     }
   }, [showArchived]);
 
@@ -270,6 +277,8 @@ export default function App() {
 
     let conversationId = activeId;
     const editId = editingMessageId;
+    const createdInArchivedView = !activeId && !editId && showArchived;
+    if (createdInArchivedView) setShowArchived(false);
     const assistantId = newId();
     setEditingMessageId(null);
 
@@ -384,7 +393,22 @@ export default function App() {
     } finally {
       abortRef.current = null;
       setLoading(false);
-      void loadConversations();
+      if (createdInArchivedView) {
+        const requestId = ++conversationListRequestRef.current;
+        try {
+          const listResponse = await fetch("/api/conversations?archived=false");
+          if (listResponse.ok) {
+            const rows: Conversation[] = await listResponse.json();
+            if (requestId === conversationListRequestRef.current) {
+              setConversations(rows);
+            }
+          }
+        } catch {
+          // Preserve the visible list if refreshing the active chats fails.
+        }
+      } else {
+        void loadConversations();
+      }
       if (conversationId) {
         try {
           const historyResponse = await fetch(
