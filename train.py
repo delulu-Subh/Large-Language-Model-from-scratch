@@ -468,6 +468,19 @@ def estimate_loss(model: GPT, device: str) -> dict[str, float]:
 # ===========================================================================
 
 
+def seed_training_rng(seed: int) -> None:
+    """Seed NumPy and PyTorch when reproducibility is enabled.
+
+    A seed of zero is the documented opt-out: preserve the process RNG state.
+    """
+    if seed == 0:
+        return
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
 def capture_rng_state() -> dict:
     """Capture serializable NumPy and PyTorch RNG states for exact resume."""
     numpy_name, numpy_keys, numpy_position, has_gauss, cached_gaussian = np.random.get_state()
@@ -604,10 +617,7 @@ def load_checkpoint(
 
 def train(resume: bool = False) -> None:
     print(f"Device: {DEVICE}")
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(SEED)
+    seed_training_rng(SEED)
 
     vocab_size = prepare_data()
     print(f"Vocabulary size: {vocab_size}")

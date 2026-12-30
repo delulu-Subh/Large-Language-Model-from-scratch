@@ -353,3 +353,24 @@ def test_config_rejects_negative_clipping_and_negative_temperature():
     config.generate.temperature = -0.1
     with pytest.raises(ValueError, match="temperature.*cannot be negative"):
         config.validate()
+
+def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng():
+    import numpy as np
+
+    original_numpy_state = np.random.get_state()
+    original_torch_state = torch.get_rng_state()
+    try:
+        np.random.seed(173)
+        torch.manual_seed(271)
+        expected_numpy = np.random.randint(0, 2**31, size=8).tolist()
+        expected_torch = torch.randint(0, 2**31, (8,)).tolist()
+
+        np.random.seed(173)
+        torch.manual_seed(271)
+        train.seed_training_rng(0)
+
+        assert np.random.randint(0, 2**31, size=8).tolist() == expected_numpy
+        assert torch.randint(0, 2**31, (8,)).tolist() == expected_torch
+    finally:
+        np.random.set_state(original_numpy_state)
+        torch.set_rng_state(original_torch_state)
