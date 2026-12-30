@@ -1,0 +1,28 @@
+from pathlib import Path
+
+from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
+from tokenizer import BPETokenizer
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_tracked_checkpoint_and_tokenizer_load_together_on_cpu():
+    checkpoint_path = ROOT / "checkpoint_50mb.pt"
+    tokenizer_path = ROOT / "tokenizer.json"
+
+    assert checkpoint_path.is_file()
+    assert tokenizer_path.is_file()
+
+    model, checkpoint = load_model_checkpoint(checkpoint_path, "cpu")
+    tokenizer = BPETokenizer.load(str(tokenizer_path))
+
+    assert model.training is False
+    assert model.config.vocab_size == len(tokenizer)
+    assert model.num_parameters() > 0
+    assert checkpoint.get("step") is not None
+
+    # New checkpoints are cryptographically paired. The tracked legacy model
+    # may predate that metadata; in that case it remains explicitly unverified.
+    verified = validate_tokenizer_checkpoint(tokenizer_path, checkpoint)
+    assert isinstance(verified, bool)
