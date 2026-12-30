@@ -124,3 +124,16 @@ def test_incremental_training_matches_original_bpe_merge_decisions():
         tokenizer.train(sample, vocab_size=330)
         assert tokenizer.merges == expected_merges
         assert tokenizer.vocab == expected_vocab
+
+
+def test_saved_vocab_size_is_actual_size_when_corpus_runs_out_of_pairs(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("aaaa", vocab_size=300)
+
+    assert len(tokenizer) < 300
+    assert tokenizer.vocab_size == len(tokenizer)
+
+    path = tmp_path / "small-tokenizer.json"
+    tokenizer.save(str(path))
+    loaded = BPETokenizer.load(str(path))
+    assert loaded.vocab_size == len(loaded)

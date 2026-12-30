@@ -123,7 +123,8 @@ class BPETokenizer:
 
         if length < 2:
             print("Warning: ran out of pairs to merge early.")
-            print(f"Training complete. Vocabulary size: {len(self.vocab)}")
+            self.vocab_size = len(self.vocab)
+            print(f"Training complete. Vocabulary size: {self.vocab_size}")
             return
 
         previous = array("i", (index - 1 for index in range(length)))
@@ -277,7 +278,8 @@ class BPETokenizer:
                     f"(count={best_count}, token={self.vocab[new_id]!r})"
                 )
 
-        print(f"Training complete. Vocabulary size: {len(self.vocab)}")
+        self.vocab_size = len(self.vocab)
+        print(f"Training complete. Vocabulary size: {self.vocab_size}")
 
     # ------------------------------------------------------------------
     # 2. ENCODE
