@@ -324,6 +324,69 @@ def test_failed_generation_releases_conversation_for_next_request(tmp_path):
 
 
 
+def test_editing_later_duplicate_message_does_not_change_auto_title(tmp_path):
+    from api.store import SQLiteConversationStore
+
+    store = SQLiteConversationStore(tmp_path / "duplicate-title.sqlite3")
+    try:
+        conversation = store.create_conversation()
+        conversation_id = conversation["id"]
+        first_user = store.add_message(
+            conversation_id, "user", "Explain transformer attention."
+        )
+        store.update_title_from_first_message(
+            conversation_id, "Explain transformer attention."
+        )
+        store.add_message(conversation_id, "assistant", "Attention compares tokens.")
+        second_user = store.add_message(
+            conversation_id, "user", "Explain transformer attention."
+        )
+        store.add_message(conversation_id, "assistant", "It is a useful mechanism.")
+
+        edited = store.edit_user_message(
+            conversation_id, second_user["id"], "Explain positional embeddings."
+        )
+
+        assert edited is not None
+        assert store.get_conversation(conversation_id)["title"] == (
+            "Explain transformer attention."
+        )
+        messages = store.list_messages(conversation_id)
+        assert [message["role"] for message in messages] == ["user", "assistant", "user"]
+        assert messages[-1]["content"] == "Explain positional embeddings."
+    finally:
+        store.close()
+
+
+def test_editing_first_user_message_updates_its_auto_title(tmp_path):
+    from api.store import SQLiteConversationStore
+
+    store = SQLiteConversationStore(tmp_path / "first-title.sqlite3")
+    try:
+        conversation = store.create_conversation()
+        conversation_id = conversation["id"]
+        first_user = store.add_message(
+            conversation_id, "user", "Explain transformer attention."
+        )
+        store.update_title_from_first_message(
+            conversation_id, "Explain transformer attention."
+        )
+        store.add_message(conversation_id, "assistant", "Attention compares tokens.")
+
+        store.edit_user_message(
+            conversation_id, first_user["id"], "Explain positional embeddings."
+        )
+
+        assert store.get_conversation(conversation_id)["title"] == (
+            "Explain positional embeddings."
+        )
+        assert [message["role"] for message in store.list_messages(conversation_id)] == [
+            "user"
+        ]
+    finally:
+        store.close()
+
+
 def test_rename_and_delete_reject_active_conversation_generation(tmp_path):
     app = create_app(
         runtime=FakeRuntime(),

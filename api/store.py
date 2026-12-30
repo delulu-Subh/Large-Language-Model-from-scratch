@@ -281,6 +281,19 @@ class SQLiteConversationStore:
             if row is None or row["role"] != "user":
                 return None
 
+            first_message = connection.execute(
+                """
+                SELECT id FROM messages
+                WHERE conversation_id = ?
+                ORDER BY rowid ASC
+                LIMIT 1
+                """,
+                (conversation_id,),
+            ).fetchone()
+            is_first_message = (
+                first_message is not None and first_message["id"] == message_id
+            )
+
             connection.execute(
                 """
                 DELETE FROM messages
@@ -299,7 +312,11 @@ class SQLiteConversationStore:
                 "UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?",
                 (content, message_id, conversation_id),
             )
-            if conversation and conversation["title"] == old_auto_title:
+            if (
+                is_first_message
+                and conversation
+                and conversation["title"] == old_auto_title
+            ):
                 connection.execute(
                     "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
                     (new_auto_title, _now(), conversation_id),
