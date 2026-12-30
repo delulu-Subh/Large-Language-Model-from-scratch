@@ -178,3 +178,41 @@ def test_history_trimming_reserves_the_requested_generation_budget():
     assert len(encode_prompt(tokenizer, trimmed)) <= 128
     assert trimmed[0] == messages[0]
     assert trimmed[-1] == messages[-1]
+
+
+
+def test_greedy_decoding_uses_argmax_on_tied_logits():
+    class TiedModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.anchor = torch.nn.Parameter(torch.zeros(()))
+            self.config = SimpleNamespace(block_size=128)
+
+        def forward(self, input_ids):
+            logits = torch.zeros(
+                (input_ids.shape[0], 1, 256),
+                device=input_ids.device,
+            )
+            logits[:, :, ord("B")] = 2.0
+            logits[:, :, ord("A")] = 2.0
+            return logits, None
+
+    tokenizer = ByteTokenizer()
+    model = TiedModel()
+    first = generate_reply(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Pick the maximum."}],
+        max_new_tokens=1,
+        temperature=1.0,
+        greedy=True,
+    )
+    second = generate_reply(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Pick the maximum."}],
+        max_new_tokens=1,
+        temperature=1.0,
+        greedy=True,
+    )
+    assert first == second == "A"

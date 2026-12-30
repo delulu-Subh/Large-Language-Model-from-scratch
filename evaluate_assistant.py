@@ -183,6 +183,7 @@ def evaluate(
             temperature=1.0,
             top_k=1,
             top_p=1.0,
+            greedy=True,
         )
         scores = score_response(prediction, example["reference"])
         row = {
@@ -210,7 +211,7 @@ def evaluate(
             "dataset": str(Path(dataset_path)),
             "examples": len(results),
             "decoding": {
-                "strategy": "greedy",
+                "strategy": "greedy_argmax",
                 "temperature": 1.0,
                 "top_k": 1,
                 "top_p": 1.0,

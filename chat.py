@@ -81,6 +81,7 @@ def iter_reply_chunks(
     temperature: float = 0.7,
     top_k: int = 40,
     top_p: float = 0.9,
+    greedy: bool = False,
 ):
     """Yield inference chunks with inference mode active during lazy iteration."""
     with torch.inference_mode():
@@ -92,6 +93,7 @@ def iter_reply_chunks(
             temperature=temperature,
             top_k=top_k,
             top_p=top_p,
+            greedy=greedy,
         )
 
 
@@ -104,6 +106,7 @@ def _iter_reply_chunks_impl(
     temperature: float = 0.7,
     top_k: int = 40,
     top_p: float = 0.9,
+    greedy: bool = False,
 ):
     """Yield decoded assistant text without exposing the end-of-turn marker.
 
@@ -140,16 +143,23 @@ def _iter_reply_chunks_impl(
         logits, _ = model(model_input)
         next_logits = logits[:, -1, :] / temperature
 
-        if top_k:
-            cutoff = torch.topk(
-                next_logits, min(top_k, next_logits.size(-1))
-            ).values[:, -1]
-            next_logits = next_logits.masked_fill(
-                next_logits < cutoff.unsqueeze(-1), float("-inf")
+        if greedy:
+            # Explicit argmax guarantees deterministic decoding, including
+            # when multiple vocabulary items share the maximum logit.
+            next_token = torch.argmax(
+                next_logits, dim=-1, keepdim=True
             )
-        next_logits = _apply_top_p(next_logits, top_p)
-        probabilities = F.softmax(next_logits, dim=-1)
-        next_token = torch.multinomial(probabilities, num_samples=1)
+        else:
+            if top_k:
+                cutoff = torch.topk(
+                    next_logits, min(top_k, next_logits.size(-1))
+                ).values[:, -1]
+                next_logits = next_logits.masked_fill(
+                    next_logits < cutoff.unsqueeze(-1), float("-inf")
+                )
+            next_logits = _apply_top_p(next_logits, top_p)
+            probabilities = F.softmax(next_logits, dim=-1)
+            next_token = torch.multinomial(probabilities, num_samples=1)
         token_id = int(next_token.item())
         pending.append(token_id)
         sequence = torch.cat((sequence, next_token), dim=1)
@@ -201,6 +211,7 @@ def generate_reply(
     temperature: float = 0.7,
     top_k: int = 40,
     top_p: float = 0.9,
+    greedy: bool = False,
 ) -> str:
     """Generate one complete assistant turn using the shared token streamer."""
     return "".join(iter_reply_chunks(
@@ -211,6 +222,7 @@ def generate_reply(
         temperature=temperature,
         top_k=top_k,
         top_p=top_p,
+        greedy=greedy,
     )).strip()
 
 
