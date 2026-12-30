@@ -61,7 +61,7 @@ jobs:
           node-version: "20"
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
+        run: npm install --no-audit --no-fund
       - name: Build frontend
         working-directory: frontend
         run: npm run build
