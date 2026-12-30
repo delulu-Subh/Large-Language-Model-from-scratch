@@ -1,0 +1,101 @@
+from config import build_arg_parser, get_config
+
+import train
+
+
+def test_nano_preset_and_cli_overrides_are_applied_to_training():
+    parser = build_arg_parser()
+    args = parser.parse_args([
+        "--preset", "nano",
+        "--n_layer", "3",
+        "--batch_size", "4",
+        "--max_iters", "7",
+        "--warmup_iters", "1",
+        "--lr_decay_iters", "7",
+        "--eval_interval", "2",
+        "--save_interval", "3",
+        "--eval_iters", "1",
+        "--device", "cpu",
+        "--data_dir", "test-data",
+        "--checkpoint", "test-output/checkpoint.pt",
+        "--tokenizer", "test-output/tokenizer.json",
+    ])
+    config = get_config(args)
+
+    assert config.model.n_layer == 3
+    assert config.model.n_embd == 64
+    assert config.train.batch_size == 4
+    assert config.train.max_iters == 7
+    assert config.train.warmup_iters == 1
+    assert config.train.lr_decay_iters == 7
+    assert config.paths.raw_text == "test-data/input.txt"
+    assert config.paths.train_bin == "test-data/train.bin"
+    assert config.paths.checkpoint == "test-output/checkpoint.pt"
+    assert config.paths.tokenizer == "test-output/tokenizer.json"
+
+
+def test_apply_config_updates_all_training_controls(monkeypatch):
+    parser = build_arg_parser()
+    args = parser.parse_args([
+        "--preset", "nano",
+        "--batch_size", "3",
+        "--max_iters", "9",
+        "--warmup_iters", "0",
+        "--lr_decay_iters", "9",
+        "--eval_interval", "2",
+        "--save_interval", "4",
+        "--eval_iters", "1",
+        "--log_interval", "1",
+        "--device", "cpu",
+        "--data_dir", "custom-data",
+        "--checkpoint", "custom-output/model.pt",
+        "--tokenizer", "custom-output/tokenizer.json",
+    ])
+    config = get_config(args)
+
+    globals_to_restore = [
+        "DATA_FILE", "TOKENIZER_FILE", "TRAIN_BIN", "VAL_BIN",
+        "CHECKPOINT_PATH", "MANIFEST_FILE", "TOKENIZER_VOCAB_SIZE",
+        "VAL_SPLIT", "BLOCK_SIZE", "N_LAYER", "N_HEAD", "N_EMBD",
+        "DROPOUT", "BIAS", "BATCH_SIZE", "MAX_ITERS",
+        "LEARNING_RATE", "WEIGHT_DECAY", "BETA1", "BETA2",
+        "GRAD_CLIP", "WARMUP_ITERS", "LR_DECAY_ITERS", "MIN_LR",
+        "EVAL_INTERVAL", "SAVE_INTERVAL", "EVAL_ITERS", "LOG_INTERVAL",
+        "SEED", "DEVICE", "ACTIVE_CONFIG",
+    ]
+    for name in globals_to_restore:
+        monkeypatch.setattr(train, name, getattr(train, name))
+
+    train.apply_config(config, device=args.device)
+
+    assert train.DATA_FILE == "custom-data/input.txt"
+    assert train.TRAIN_BIN == "custom-data/train.bin"
+    assert train.CHECKPOINT_PATH == "custom-output/model.pt"
+    assert train.TOKENIZER_FILE == "custom-output/tokenizer.json"
+    assert train.BATCH_SIZE == 3
+    assert train.MAX_ITERS == 9
+    assert train.BLOCK_SIZE == 128
+    assert train.N_LAYER == 2
+    assert train.N_HEAD == 2
+    assert train.N_EMBD == 64
+    assert train.DEVICE == "cpu"
+    assert train.ACTIVE_CONFIG["preset"] == "nano"
+
+
+def test_config_rejects_invalid_architecture_and_dropout():
+    parser = build_arg_parser()
+    args = parser.parse_args(["--n_head", "0"])
+    try:
+        get_config(args)
+    except ValueError as exc:
+        assert "must be positive" in str(exc)
+    else:
+        raise AssertionError("Expected invalid architecture to be rejected")
+
+    args = parser.parse_args(["--dropout", "1.0"])
+    try:
+        get_config(args)
+    except ValueError as exc:
+        assert "dropout" in str(exc)
+    else:
+        raise AssertionError("Expected invalid dropout to be rejected")

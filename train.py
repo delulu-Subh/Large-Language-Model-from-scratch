@@ -15,6 +15,7 @@ import torch
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
 from checkpoint_utils import read_checkpoint, save_checkpoint_atomic
+from config import Config, build_arg_parser, get_config
 
 
 # ===========================================================================
@@ -48,6 +49,9 @@ DROPOUT = 0.1
 
 # Training
 BATCH_SIZE = 16
+SEED = 1337
+BIAS = True
+ACTIVE_CONFIG: dict | None = None
 EVAL_INTERVAL = 500
 SAVE_INTERVAL = 1000
 EVAL_ITERS = 5
@@ -127,9 +131,66 @@ def _copy_exact(source_path: str, destination_path: str, byte_count: int) -> Non
             remaining -= len(chunk)
 
 
+
+def apply_config(config: Config, device: str | None = None) -> None:
+    """Apply a validated Config object to the existing training pipeline."""
+    global DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, CHECKPOINT_PATH
+    global MANIFEST_FILE, TOKENIZER_VOCAB_SIZE, VAL_SPLIT, BLOCK_SIZE
+    global N_LAYER, N_HEAD, N_EMBD, DROPOUT, BIAS, BATCH_SIZE, MAX_ITERS
+    global LEARNING_RATE, WEIGHT_DECAY, BETA1, BETA2, GRAD_CLIP
+    global WARMUP_ITERS, LR_DECAY_ITERS, MIN_LR, EVAL_INTERVAL
+    global SAVE_INTERVAL, EVAL_ITERS, LOG_INTERVAL, SEED, DEVICE, ACTIVE_CONFIG
+
+    config.validate()
+    clear_batch_cache()
+
+    DATA_FILE = config.paths.raw_text
+    TOKENIZER_FILE = config.paths.tokenizer
+    TRAIN_BIN = config.paths.train_bin
+    VAL_BIN = config.paths.val_bin
+    CHECKPOINT_PATH = config.paths.checkpoint
+    MANIFEST_FILE = os.path.join(config.paths.data_dir, "pretraining_manifest.json")
+
+    TOKENIZER_VOCAB_SIZE = config.model.vocab_size
+    VAL_SPLIT = config.train.val_split
+    BLOCK_SIZE = config.model.block_size
+    N_LAYER = config.model.n_layer
+    N_HEAD = config.model.n_head
+    N_EMBD = config.model.n_embd
+    DROPOUT = config.model.dropout
+    BIAS = config.model.bias
+
+    BATCH_SIZE = config.train.batch_size
+    MAX_ITERS = config.train.max_iters
+    LEARNING_RATE = config.train.lr
+    WEIGHT_DECAY = config.train.weight_decay
+    BETA1 = config.train.beta1
+    BETA2 = config.train.beta2
+    GRAD_CLIP = config.train.grad_clip
+    WARMUP_ITERS = config.train.warmup_iters
+    LR_DECAY_ITERS = config.train.lr_decay_iters
+    MIN_LR = config.train.min_lr
+    EVAL_INTERVAL = config.train.eval_interval
+    SAVE_INTERVAL = config.train.save_interval
+    EVAL_ITERS = config.train.eval_iters
+    LOG_INTERVAL = config.train.log_interval
+    SEED = config.train.seed
+    if device:
+        if device not in {"cpu", "cuda", "mps"}:
+            raise ValueError("device must be one of: cpu, cuda, mps")
+        if device == "cuda" and not torch.cuda.is_available():
+            raise ValueError("CUDA was requested but is not available")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise ValueError("MPS was requested but is not available")
+        DEVICE = device
+
+    ACTIVE_CONFIG = config.to_dict()
+
+
 def prepare_data() -> int:
     """Prepare BPE token files using bounded memory and a verifiable cache key."""
-    os.makedirs("data", exist_ok=True)
+    for path in (DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, MANIFEST_FILE):
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
 
     if not os.path.exists(DATA_FILE):
         raise FileNotFoundError(f"Dataset not found: {DATA_FILE}")
@@ -393,6 +454,7 @@ def save_checkpoint(
         # Plain dictionaries remain compatible with PyTorch's restricted
         # weights-only loader and do not require unpickling a Python class.
         "config": asdict(model.config),
+        "training_config": ACTIVE_CONFIG,
     }, CHECKPOINT_PATH)
 
     print(
@@ -407,6 +469,25 @@ def load_checkpoint(
     device: str,
 ) -> tuple[int, float]:
     ckpt = read_checkpoint(CHECKPOINT_PATH, device)
+
+    saved_config = ckpt.get("config")
+    if isinstance(saved_config, dict):
+        current_config = asdict(model.config)
+        mismatches = {
+            key: (saved_config.get(key), current_config.get(key))
+            for key in current_config
+            if saved_config.get(key) != current_config.get(key)
+        }
+        if mismatches:
+            details = ", ".join(
+                f"{key}: checkpoint={saved!r}, requested={current!r}"
+                for key, (saved, current) in mismatches.items()
+            )
+            raise ValueError(
+                "Cannot resume because the requested model architecture differs "
+                f"from the checkpoint ({details}). Use a matching config or start "
+                "a new training run."
+            )
 
     model.load_state_dict(ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])
@@ -425,7 +506,7 @@ def load_checkpoint(
 
 def train(resume: bool = False) -> None:
     print(f"Device: {DEVICE}")
-    torch.manual_seed(1337)
+    torch.manual_seed(SEED)
 
     vocab_size = prepare_data()
     print(f"Vocabulary size: {vocab_size}")
@@ -437,6 +518,7 @@ def train(resume: bool = False) -> None:
         n_head=N_HEAD,
         n_embd=N_EMBD,
         dropout=DROPOUT,
+        bias=BIAS,
     )
 
     model = GPT(config).to(DEVICE)
@@ -523,13 +605,10 @@ def train(resume: bool = False) -> None:
 # ===========================================================================
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train the GPT language model")
-    parser.add_argument(
-        "--resume",
-        action="store_true",
-        help="Resume training from checkpoint.pt if it exists",
-    )
+    parser = build_arg_parser()
     args = parser.parse_args()
+    config = get_config(args)
+    apply_config(config, device=args.device)
 
     if not os.path.exists(DATA_FILE):
         print(f"ERROR: Training data not found at '{DATA_FILE}'")
@@ -540,4 +619,5 @@ if __name__ == "__main__":
         print("  python -c \"import urllib.request; urllib.request.urlretrieve('https://www.gutenberg.org/cache/epub/100/pg100.txt', 'data/input.txt')\"")
         raise SystemExit(1)
 
+    print(config)
     train(resume=args.resume)

@@ -53,10 +53,10 @@ class ModelConfig:
     load a checkpoint trained with different values.
     """
     vocab_size  : int   = 2000   # must match your tokenizer's vocab_size
-    block_size  : int   = 256    # context window (max tokens seen at once)
-    n_layer     : int   = 6      # number of stacked transformer blocks
-    n_head      : int   = 6      # attention heads per block
-    n_embd      : int   = 384    # embedding dimension (must be divisible by n_head)
+    block_size  : int   = 512    # context window (max tokens seen at once)
+    n_layer     : int   = 4      # number of stacked transformer blocks
+    n_head      : int   = 4      # attention heads per block
+    n_embd      : int   = 128    # embedding dimension (must be divisible by n_head)
     dropout     : float = 0.1    # dropout probability (0.0 = disabled)
     bias        : bool  = True   # use bias in Linear + LayerNorm layers
 
@@ -69,8 +69,8 @@ class TrainConfig:
     You can safely change these between runs without invalidating checkpoints.
     """
     # ── Batching ──────────────────────────────────────────────────────
-    batch_size    : int   = 32      # sequences per gradient update
-    max_iters     : int   = 5000    # total training steps
+    batch_size    : int   = 16       # sequences per gradient update
+    max_iters     : int   = 50000    # total training steps
 
     # ── Optimiser (AdamW) ─────────────────────────────────────────────
     lr            : float = 3e-4    # peak learning rate
@@ -81,7 +81,7 @@ class TrainConfig:
 
     # ── Learning rate schedule ────────────────────────────────────────
     warmup_iters  : int   = 100     # steps to linearly ramp LR from 0 → lr
-    lr_decay_iters: int   = 5000    # steps over which cosine decay runs
+    lr_decay_iters: int   = 50000   # steps over which cosine decay runs
     min_lr        : float = 3e-5    # LR floor (never drops below this)
 
     # ── Logging and saving ────────────────────────────────────────────
@@ -160,6 +160,9 @@ class Config:
         m = self.model
         t = self.train
 
+        if m.n_head < 1 or m.n_layer < 1 or m.n_embd < 1:
+            raise ValueError("n_layer, n_head, and n_embd must be positive")
+
         if m.n_embd % m.n_head != 0:
             raise ValueError(
                 f"n_embd ({m.n_embd}) must be divisible by n_head ({m.n_head}). "
@@ -167,14 +170,22 @@ class Config:
                 f"n_head={m.n_embd // (m.n_embd // m.n_head)}."
             )
 
-        if m.vocab_size < 256:
+        if m.vocab_size <= 256:
             raise ValueError(
-                f"vocab_size ({m.vocab_size}) must be >= 256 "
+                f"vocab_size ({m.vocab_size}) must be > 256 "
                 f"(the tokenizer always starts with 256 base byte tokens)."
             )
 
         if m.block_size < 8:
             raise ValueError(f"block_size ({m.block_size}) is too small. Use at least 8.")
+        if not 0.0 <= m.dropout < 1.0:
+            raise ValueError("dropout must be in the interval [0, 1)")
+        if t.batch_size < 1 or t.max_iters < 1:
+            raise ValueError("batch_size and max_iters must be positive")
+        if t.warmup_iters < 0 or t.lr_decay_iters < 1:
+            raise ValueError("warmup_iters must be non-negative and lr_decay_iters positive")
+        if t.eval_interval < 1 or t.save_interval < 1 or t.eval_iters < 1 or t.log_interval < 1:
+            raise ValueError("evaluation, save, and logging intervals must be positive")
 
         if t.min_lr >= t.lr:
             raise ValueError(
@@ -294,8 +305,8 @@ PRESETS: dict[str, dict] = {
     # ~200K parameters.  Trains in minutes on a laptop CPU.
     # Good for: verifying your code works end-to-end before scaling up.
     "nano": dict(
-        n_layer=4, n_head=4, n_embd=128,
-        block_size=64, batch_size=16, max_iters=2000,
+        n_layer=2, n_head=2, n_embd=64,
+        block_size=128, batch_size=8, max_iters=2000,
         lr=3e-4, warmup_iters=50, lr_decay_iters=2000,
     ),
 
@@ -304,7 +315,7 @@ PRESETS: dict[str, dict] = {
     # Good for: first real experiments, Shakespeare-scale datasets.
     "small": dict(
         n_layer=6, n_head=6, n_embd=384,
-        block_size=256, batch_size=32, max_iters=5000,
+        block_size=512, batch_size=16, max_iters=5000,
         lr=3e-4, warmup_iters=100, lr_decay_iters=5000,
     ),
 
@@ -411,8 +422,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--weight_decay",  type=float, help="Weight decay")
     p.add_argument("--grad_clip",     type=float, help="Gradient clipping norm")
     p.add_argument("--warmup_iters",  type=int,   help="LR warmup steps")
+    p.add_argument("--lr_decay_iters",type=int,   help="Cosine decay steps")
+    p.add_argument("--min_lr",         type=float, help="Minimum learning rate")
+    p.add_argument("--beta1",          type=float, help="AdamW beta1")
+    p.add_argument("--beta2",          type=float, help="AdamW beta2")
+    p.add_argument("--eval_interval", type=int,   help="Validation interval")
+    p.add_argument("--save_interval", type=int,   help="Checkpoint interval")
+    p.add_argument("--eval_iters",    type=int,   help="Validation batches")
+    p.add_argument("--log_interval",  type=int,   help="Logging interval")
     p.add_argument("--val_split",     type=float, help="Validation data fraction")
     p.add_argument("--seed",          type=int,   help="Random seed")
+    p.add_argument("--device",        type=str,   help="Training device: cpu, cuda, or mps")
 
     # ── Generation ────────────────────────────────────────────────────
     p.add_argument("--max_new_tokens", type=int,   help="Tokens to generate")
@@ -471,6 +491,14 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     if args.weight_decay is not None: cfg.train.weight_decay = args.weight_decay
     if args.grad_clip    is not None: cfg.train.grad_clip    = args.grad_clip
     if args.warmup_iters is not None: cfg.train.warmup_iters = args.warmup_iters
+    if args.lr_decay_iters is not None: cfg.train.lr_decay_iters = args.lr_decay_iters
+    if args.min_lr is not None: cfg.train.min_lr = args.min_lr
+    if args.beta1 is not None: cfg.train.beta1 = args.beta1
+    if args.beta2 is not None: cfg.train.beta2 = args.beta2
+    if args.eval_interval is not None: cfg.train.eval_interval = args.eval_interval
+    if args.save_interval is not None: cfg.train.save_interval = args.save_interval
+    if args.eval_iters is not None: cfg.train.eval_iters = args.eval_iters
+    if args.log_interval is not None: cfg.train.log_interval = args.log_interval
     if args.val_split    is not None: cfg.train.val_split    = args.val_split
     if args.seed         is not None: cfg.train.seed         = args.seed
 
