@@ -121,3 +121,17 @@ def test_sft_argument_validation_rejects_unavailable_accelerator(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     with pytest.raises(ValueError, match="CUDA was requested"):
         validate_training_args(args)
+
+
+
+def test_sft_argument_validation_rejects_negative_or_non_integer_seed():
+    parser = build_parser()
+
+    negative = parser.parse_args(["--seed", "-1"])
+    with pytest.raises(ValueError, match="seed must be a non-negative integer"):
+        validate_training_args(negative)
+
+    non_integer = parser.parse_args([])
+    non_integer.seed = True
+    with pytest.raises(ValueError, match="seed must be a non-negative integer"):
+        validate_training_args(non_integer)

@@ -208,8 +208,11 @@ def validate_training_args(args: argparse.Namespace) -> None:
         "log_interval": args.log_interval,
     }
     for name, value in positive_ints.items():
-        if not isinstance(value, int) or value < 1:
+        if type(value) is not int or value < 1:
             raise ValueError(f"{name} must be a positive integer")
+
+    if type(args.seed) is not int or args.seed < 0:
+        raise ValueError("seed must be a non-negative integer")
 
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
         raise ValueError("learning_rate must be finite and positive")
