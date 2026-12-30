@@ -141,3 +141,16 @@ def test_cache_signature_detects_source_content_change_with_same_metadata(
     assert first["source_size_bytes"] == second["source_size_bytes"]
     assert first["source_mtime_ns"] == second["source_mtime_ns"]
     assert first["source_sha256"] != second["source_sha256"]
+
+
+def test_prepare_data_rejects_existing_tokenizer_with_wrong_requested_vocab(
+    monkeypatch, tmp_path
+):
+    _source, tokenizer_path, *_rest = configure_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 280)
+    train.prepare_data()
+    assert tokenizer_path.is_file()
+
+    monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 281)
+    with pytest.raises(ValueError, match="Existing tokenizer has"):
+        train.prepare_data()

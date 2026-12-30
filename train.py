@@ -189,6 +189,7 @@ def apply_config(config: Config, device: str | None = None) -> None:
 
 def prepare_data() -> int:
     """Prepare BPE token files using bounded memory and a verifiable cache key."""
+    global TOKENIZER_VOCAB_SIZE
     for path in (DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, MANIFEST_FILE):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
 
