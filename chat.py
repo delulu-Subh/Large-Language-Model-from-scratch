@@ -25,7 +25,9 @@ def _trim_history(
     """Drop oldest complete turns until the prompt leaves generation room."""
     if max_new_tokens < 1:
         raise ValueError("max_new_tokens must be positive")
-    reserved = min(max_new_tokens, max(1, block_size // 3))
+    if block_size < 2:
+        raise ValueError("Model context window must be at least 2 tokens")
+    reserved = min(max_new_tokens, block_size - 1)
     prompt_budget = block_size - reserved
     candidate = [dict(message) for message in messages]
 

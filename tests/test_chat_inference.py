@@ -158,3 +158,23 @@ def test_streaming_runs_model_forward_with_gradients_disabled():
     ))
     assert model.grad_enabled_during_forward
     assert all(enabled is False for enabled in model.grad_enabled_during_forward)
+
+
+def test_history_trimming_reserves_the_requested_generation_budget():
+    tokenizer = ByteTokenizer()
+    messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "old question " * 30},
+        {"role": "assistant", "content": "old answer " * 30},
+        {"role": "user", "content": "latest question"},
+    ]
+    trimmed = _trim_history(
+        messages,
+        tokenizer,
+        block_size=512,
+        max_new_tokens=384,
+    )
+    from chat_format import encode_prompt
+    assert len(encode_prompt(tokenizer, trimmed)) <= 128
+    assert trimmed[0] == messages[0]
+    assert trimmed[-1] == messages[-1]
