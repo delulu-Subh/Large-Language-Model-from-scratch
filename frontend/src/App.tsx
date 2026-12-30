@@ -394,6 +394,7 @@ export default function App() {
       let buffer = "";
       let assistantText = "";
       let streamError = "";
+      let receivedTerminalEvent = false;
 
       const handleFrame = (frame: string) => {
         const parsed = parseSseFrame(frame);
@@ -402,11 +403,13 @@ export default function App() {
           assistantText += String(parsed.data.text || "");
           updateAssistantMessage(assistantId, assistantText);
         } else if (parsed.event === "done") {
+          receivedTerminalEvent = true;
           const saved = parsed.data.message;
           if (saved?.content) assistantText = saved.content;
           updateAssistantMessage(assistantId, assistantText);
           void loadConversations();
         } else if (parsed.event === "error") {
+          receivedTerminalEvent = true;
           streamError = parsed.data.message || "Generation failed.";
         }
       };
@@ -426,6 +429,11 @@ export default function App() {
       }
       buffer += decoder.decode();
       if (buffer.trim()) handleFrame(buffer);
+      if (!receivedTerminalEvent) {
+        throw controller.signal.aborted
+          ? new DOMException("Generation stopped.", "AbortError")
+          : new Error("The generation stream ended before a completion event was received.");
+      }
 
       if (streamError) {
         updateAssistantMessage(assistantId, assistantText || streamError);
@@ -523,6 +531,7 @@ export default function App() {
       let buffer = "";
       let assistantText = "";
       let streamError = "";
+      let receivedTerminalEvent = false;
 
       const handleFrame = (frame: string) => {
         const parsed = parseSseFrame(frame);
@@ -531,10 +540,12 @@ export default function App() {
           assistantText += String(parsed.data.text || "");
           updateAssistantMessage(assistantId, assistantText);
         } else if (parsed.event === "done") {
+          receivedTerminalEvent = true;
           const saved = parsed.data.message;
           if (saved?.content) assistantText = saved.content;
           updateAssistantMessage(assistantId, assistantText);
         } else if (parsed.event === "error") {
+          receivedTerminalEvent = true;
           streamError = parsed.data.message || "Generation failed.";
         }
       };
@@ -554,6 +565,11 @@ export default function App() {
       }
       buffer += decoder.decode();
       if (buffer.trim()) handleFrame(buffer);
+      if (!receivedTerminalEvent) {
+        throw controller.signal.aborted
+          ? new DOMException("Generation stopped.", "AbortError")
+          : new Error("The generation stream ended before a completion event was received.");
+      }
       if (streamError) {
         updateAssistantMessage(assistantId, assistantText || streamError);
         setError(streamError);
