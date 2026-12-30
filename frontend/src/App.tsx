@@ -127,7 +127,7 @@ export default function App() {
     const requestId = ++conversationListRequestRef.current;
     try {
       const response = await fetch(
-        `/api/conversations?archived=${showArchived}`
+        `/api/conversations?archived=${showArchived}&search=${encodeURIComponent(search)}`
       );
       if (!response.ok) throw new Error(await readError(response));
       const rows: Conversation[] = await response.json();
@@ -139,7 +139,7 @@ export default function App() {
         setError(reason instanceof Error ? reason.message : "Could not load chat history.");
       }
     }
-  }, [showArchived]);
+  }, [showArchived, search]);
 
   const loadModel = useCallback(async () => {
     try {
@@ -164,9 +164,15 @@ export default function App() {
   }, [loading]);
 
   useEffect(() => {
-    void loadConversations();
+    const timer = window.setTimeout(() => {
+      void loadConversations();
+    }, search.trim() ? 180 : 0);
+    return () => window.clearTimeout(timer);
+  }, [loadConversations, search]);
+
+  useEffect(() => {
     void loadModel();
-  }, [loadConversations, loadModel]);
+  }, [loadModel]);
 
   useEffect(() => {
     const handleShortcut = (event: globalThis.KeyboardEvent) => {
@@ -217,13 +223,7 @@ export default function App() {
     localStorage.setItem("minigpt-generation-settings", JSON.stringify(settings));
   }, [settings]);
 
-  const filteredConversations = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return conversations;
-    return conversations.filter((conversation) =>
-      conversation.title.toLowerCase().includes(query)
-    );
-  }, [conversations, search]);
+  const filteredConversations = conversations;
 
   const openConversation = (id: string) => {
     if (loading) return;

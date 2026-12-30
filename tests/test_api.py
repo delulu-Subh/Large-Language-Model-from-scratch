@@ -450,3 +450,75 @@ def test_archive_restore_and_legacy_database_migration(tmp_path):
         assert [item["id"] for item in client.get("/api/conversations").json()] == [
             "legacy-id"
         ]
+
+
+def test_conversation_search_matches_titles_and_message_content(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "conversation-search.sqlite3",
+    )
+    with TestClient(app) as client:
+        first = client.post("/api/conversations").json()
+        second = client.post("/api/conversations").json()
+
+        sent_first = client.post(
+            f"/api/conversations/{first['id']}/messages",
+            json={"content": "Explain the backpropagation algorithm."},
+        )
+        sent_second = client.post(
+            f"/api/conversations/{second['id']}/messages",
+            json={"content": "How do Python generators work?"},
+        )
+        assert sent_first.status_code == sent_second.status_code == 200
+
+        by_title = client.get(
+            "/api/conversations",
+            params={"search": first["title"]},
+        ).json()
+        # Untitled conversations receive a title from their first user message.
+        assert any(row["id"] == first["id"] for row in by_title)
+
+        by_message = client.get(
+            "/api/conversations",
+            params={"search": "backpropagation"},
+        ).json()
+        assert [row["id"] for row in by_message] == [first["id"]]
+
+        archived = client.patch(
+            f"/api/conversations/{first['id']}/archive",
+            json={"archived": True},
+        )
+        assert archived.status_code == 200
+        assert client.get(
+            "/api/conversations",
+            params={"search": "backpropagation"},
+        ).json() == []
+        archived_results = client.get(
+            "/api/conversations",
+            params={"archived": True, "search": "backpropagation"},
+        ).json()
+        assert [row["id"] for row in archived_results] == [first["id"]]
+
+
+def test_conversation_search_treats_sql_wildcards_as_literal_text(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "conversation-search-wildcards.sqlite3",
+    )
+    with TestClient(app) as client:
+        first = client.post("/api/conversations").json()
+        second = client.post("/api/conversations").json()
+
+        client.patch(
+            f"/api/conversations/{first['id']}",
+            json={"title": "100% complete"},
+        )
+        client.patch(
+            f"/api/conversations/{second['id']}",
+            json={"title": "100 percent complete"},
+        )
+        results = client.get(
+            "/api/conversations",
+            params={"search": "100%"},
+        ).json()
+        assert [row["id"] for row in results] == [first["id"]]

@@ -150,17 +150,41 @@ class SQLiteConversationStore:
         return self._conversation_dict(row) if row else None
 
     def list_conversations(
-        self, limit: int = 100, archived: bool = False
+        self,
+        limit: int = 100,
+        archived: bool = False,
+        search: str | None = None,
     ) -> list[dict[str, Any]]:
+        """List active/archived chats, optionally matching title or message text."""
+        query = (search or "").strip()
+        escaped = query.replace("\\", "\\\\")
+        escaped = escaped.replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
         with self._session() as connection:
             rows = connection.execute(
                 """
-                SELECT * FROM conversations
+                SELECT conversations.*
+                FROM conversations
                 WHERE is_archived = ?
+                  AND (
+                    ? = ''
+                    OR title LIKE ? ESCAPE '\\' COLLATE NOCASE
+                    OR EXISTS (
+                      SELECT 1 FROM messages
+                      WHERE messages.conversation_id = conversations.id
+                        AND messages.content LIKE ? ESCAPE '\\' COLLATE NOCASE
+                    )
+                  )
                 ORDER BY updated_at DESC, created_at DESC
                 LIMIT ?
                 """,
-                (int(archived), max(1, min(limit, 500))),
+                (
+                    int(archived),
+                    query,
+                    pattern,
+                    pattern,
+                    max(1, min(limit, 500)),
+                ),
             ).fetchall()
         return [self._conversation_dict(row) for row in rows]
 

@@ -224,8 +224,19 @@ def create_app(
         return active.model_info()
 
     @application.get("/api/conversations")
-    def list_conversations(archived: bool = False) -> list[dict[str, Any]]:
-        return store.list_conversations(archived=archived)
+    def list_conversations(
+        archived: bool = False,
+        search: str = "",
+    ) -> list[dict[str, Any]]:
+        if len(search) > 200:
+            raise HTTPException(
+                status_code=422,
+                detail="Conversation search is limited to 200 characters",
+            )
+        return store.list_conversations(
+            archived=archived,
+            search=search,
+        )
 
     @application.post("/api/conversations", status_code=201)
     def create_conversation() -> dict[str, Any]:
