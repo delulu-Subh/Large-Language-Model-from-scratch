@@ -592,12 +592,21 @@ def restore_rng_state(state: dict | None) -> bool:
 
 def save_checkpoint(
     model: GPT,
-    optimizer: torch.optim.AdamW,
+    optimizer: torch.optim.Optimizer,
     step: int,
     val_loss: float,
     rng_state: dict | None = None,
     best_val_loss: float | None = None,
 ) -> None:
+    if type(step) is not int or step < 0:
+        raise ValueError("step must be a non-negative integer")
+    if (
+        isinstance(val_loss, bool)
+        or not isinstance(val_loss, (int, float))
+        or not math.isfinite(float(val_loss))
+    ):
+        raise ValueError("val_loss must be a finite number")
+
     # Keep the current checkpoint's score distinct from the best score observed
     # across the full run. Periodic resume checkpoints may be worse than the
     # historical best, but must not reset the selection threshold on resume.
@@ -610,9 +619,12 @@ def save_checkpoint(
         or not math.isfinite(float(recorded_best_val_loss))
     ):
         raise ValueError("best_val_loss must be a finite number")
+    if float(recorded_best_val_loss) > float(val_loss):
+        raise ValueError("best_val_loss cannot exceed the checkpoint val_loss")
+
     save_checkpoint_atomic({
         "step": step,
-        "val_loss": val_loss,
+        "val_loss": float(val_loss),
         "best_val_loss": float(recorded_best_val_loss),
         "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
@@ -627,16 +639,41 @@ def save_checkpoint(
 
     print(
         f"  [checkpoint saved -> {CHECKPOINT_PATH} "
-        f"step={step} val_loss={val_loss:.4f}]"
+        f"step={step} val_loss={float(val_loss):.4f}]"
     )
 
 
 def load_checkpoint(
     model: GPT,
-    optimizer: torch.optim.AdamW,
+    optimizer: torch.optim.Optimizer,
     device: str,
 ) -> tuple[int, float]:
     ckpt = read_checkpoint(CHECKPOINT_PATH, device)
+
+    # Validate checkpoint metadata before mutating the live model, optimizer or
+    # process RNG state. Failed resumes must leave the caller's training state
+    # untouched.
+    step = ckpt.get("step")
+    if type(step) is not int or step < 0:
+        raise ValueError("Checkpoint step must be a non-negative integer")
+
+    val_loss = ckpt.get("val_loss")
+    if (
+        isinstance(val_loss, bool)
+        or not isinstance(val_loss, (int, float))
+        or not math.isfinite(float(val_loss))
+    ):
+        raise ValueError("Checkpoint val_loss must be a finite number")
+
+    saved_best_val_loss = ckpt.get("best_val_loss", val_loss)
+    if (
+        isinstance(saved_best_val_loss, bool)
+        or not isinstance(saved_best_val_loss, (int, float))
+        or not math.isfinite(float(saved_best_val_loss))
+    ):
+        raise ValueError("Checkpoint best_val_loss must be a finite number")
+    if float(saved_best_val_loss) > float(val_loss):
+        raise ValueError("Checkpoint best_val_loss cannot exceed val_loss")
 
     saved_config = resolve_config(ckpt.get("config"))
     current_config = asdict(model.config)
@@ -675,21 +712,13 @@ def load_checkpoint(
             "the resumed run will not be bit-for-bit reproducible."
         )
 
-    saved_best_val_loss = ckpt.get("best_val_loss", ckpt["val_loss"])
-    if (
-        isinstance(saved_best_val_loss, bool)
-        or not isinstance(saved_best_val_loss, (int, float))
-        or not math.isfinite(float(saved_best_val_loss))
-    ):
-        raise ValueError("Checkpoint best_val_loss must be a finite number")
-
     print(
         f"Resumed from {CHECKPOINT_PATH} "
-        f"(step={ckpt['step']}, val_loss={ckpt['val_loss']:.4f}, "
+        f"(step={step}, val_loss={float(val_loss):.4f}, "
         f"best_val_loss={float(saved_best_val_loss):.4f})"
     )
 
-    return ckpt["step"], float(saved_best_val_loss)
+    return step, float(saved_best_val_loss)
 
 
 # ===========================================================================

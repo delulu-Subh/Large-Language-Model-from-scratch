@@ -429,6 +429,108 @@ def test_load_legacy_checkpoint_without_best_loss_uses_checkpoint_val_loss(
     assert best_val_loss == 1.25
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("step", -1, "step must be a non-negative integer"),
+        ("step", True, "step must be a non-negative integer"),
+        ("val_loss", float("nan"), "val_loss must be a finite number"),
+        ("val_loss", float("inf"), "val_loss must be a finite number"),
+        ("best_val_loss", float("nan"), "best_val_loss must be a finite number"),
+        ("best_val_loss", 2.0, "best_val_loss cannot exceed val_loss"),
+    ],
+)
+def test_load_checkpoint_rejects_invalid_metadata_before_state_mutation(
+    tmp_path, monkeypatch, field, value, message
+):
+    import numpy as np
+
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_path = tmp_path / "invalid-metadata.pt"
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"paired": true}', encoding="utf-8")
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+
+    train.save_checkpoint(
+        model, optimizer, step=4, val_loss=1.25, best_val_loss=0.75
+    )
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    checkpoint[field] = value
+    # Ensure load would mutate these objects if scalar metadata checks ran late.
+    checkpoint["model"]["transformer.wte.weight"] = (
+        checkpoint["model"]["transformer.wte.weight"] + 1.0
+    )
+    checkpoint["rng_state"]["torch_cpu"] = torch.zeros_like(
+        checkpoint["rng_state"]["torch_cpu"]
+    )
+    torch.save(checkpoint, checkpoint_path)
+
+    original_weight = model.transformer["wte"].weight.detach().clone()
+    original_rng = torch.get_rng_state().clone()
+    original_numpy = np.random.get_state()
+    with pytest.raises(ValueError, match=message):
+        train.load_checkpoint(model, optimizer, "cpu")
+
+    assert torch.equal(model.transformer["wte"].weight, original_weight)
+    assert torch.equal(torch.get_rng_state(), original_rng)
+    current_numpy = np.random.get_state()
+    assert current_numpy[0] == original_numpy[0]
+    assert np.array_equal(current_numpy[1], original_numpy[1])
+    assert current_numpy[2:] == original_numpy[2:]
+
+
+@pytest.mark.parametrize(
+    ("step", "val_loss", "best_val_loss", "message"),
+    [
+        (-1, 1.0, 1.0, "step must be a non-negative integer"),
+        (True, 1.0, 1.0, "step must be a non-negative integer"),
+        (1, float("nan"), 1.0, "val_loss must be a finite number"),
+        (1, 1.0, float("nan"), "best_val_loss must be a finite number"),
+        (1, 1.0, 1.5, "best_val_loss cannot exceed the checkpoint val_loss"),
+    ],
+)
+def test_save_checkpoint_rejects_invalid_scalar_metadata(
+    tmp_path, monkeypatch, step, val_loss, best_val_loss, message
+):
+    from checkpoint_utils import read_checkpoint
+
+    model = GPT(GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    ))
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_path = tmp_path / "checkpoint-invalid.pt"
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"paired": true}', encoding="utf-8")
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+
+    with pytest.raises(ValueError, match=message):
+        train.save_checkpoint(
+            model,
+            optimizer,
+            step=step,
+            val_loss=val_loss,
+            best_val_loss=best_val_loss,
+        )
+
+    assert not checkpoint_path.exists()
+
+
 def test_legacy_checkpoint_without_rng_state_is_recognized():
     assert train.restore_rng_state(None) is False
     assert train.restore_rng_state({}) is False
