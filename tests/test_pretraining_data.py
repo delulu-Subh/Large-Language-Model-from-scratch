@@ -44,6 +44,7 @@ def test_prepare_data_streams_tokens_and_writes_manifest(monkeypatch, tmp_path):
     assert train_bin.stat().st_size == report["train_tokens"] * 2
     assert val_bin.stat().st_size == report["val_tokens"] * 2
     assert report["signature"]["source_size_bytes"] == source.stat().st_size
+    assert report["signature"]["source_sha256"] == train._sha256_file(str(source))
 
     from tokenizer import BPETokenizer
     tokenizer = BPETokenizer.load(str(tokenizer))
@@ -108,3 +109,31 @@ def test_cache_signature_detects_tokenizer_content_change_with_same_metadata(
     assert first["tokenizer_size_bytes"] == second["tokenizer_size_bytes"]
     assert first["tokenizer_mtime_ns"] == second["tokenizer_mtime_ns"]
     assert first["tokenizer_sha256"] != second["tokenizer_sha256"]
+
+
+
+def test_cache_signature_detects_source_content_change_with_same_metadata(
+    monkeypatch, tmp_path
+):
+    import os
+
+    source, tokenizer, *_rest = configure_paths(monkeypatch, tmp_path)
+    tokenizer.write_text("same tokenizer", encoding="utf-8")
+    original = source.stat()
+    source.write_bytes(b"x" * original.st_size)
+    os.utime(
+        source,
+        ns=(original.st_atime_ns, original.st_mtime_ns),
+    )
+    first = train._cache_signature(str(tokenizer), vocab_size=256)
+
+    source.write_bytes(b"y" * original.st_size)
+    os.utime(
+        source,
+        ns=(original.st_atime_ns, original.st_mtime_ns),
+    )
+    second = train._cache_signature(str(tokenizer), vocab_size=256)
+
+    assert first["source_size_bytes"] == second["source_size_bytes"]
+    assert first["source_mtime_ns"] == second["source_mtime_ns"]
+    assert first["source_sha256"] != second["source_sha256"]

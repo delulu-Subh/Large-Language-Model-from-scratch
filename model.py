@@ -438,8 +438,12 @@ class GPT(nn.Module):
     # ------------------------------------------------------------------
 
     def num_parameters(self, trainable_only: bool = True) -> int:
-        """Count parameters.  Excludes position embeddings from the count
-        (they're often excluded in published model sizes)."""
+        """Count all trainable parameters, or all parameters when requested.
+
+        This includes token embeddings, positional embeddings, attention and
+        MLP weights, normalization parameters, and the language-model head.
+        Tied parameters are counted according to PyTorch's parameter iterator.
+        """
         if trainable_only:
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())

@@ -52,7 +52,9 @@ def test_heap_encoder_matches_original_merge_order():
     )
 
     for sample in samples:
-        assert tokenizer.encode(sample) == naive_encode(tokenizer, sample)
+        expected = naive_encode(tokenizer, sample)
+        assert tokenizer.encode(sample) == expected
+        assert tokenizer.encode_bytes(sample.encode("utf-8")) == expected
 
 
 def test_tokenizer_save_load_round_trip(tmp_path):

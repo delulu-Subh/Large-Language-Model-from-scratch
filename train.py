@@ -89,10 +89,11 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
     source = os.stat(DATA_FILE)
     tokenizer_stat = os.stat(tokenizer_path)
     return {
-        "format_version": 2,
+        "format_version": 3,
         "source_path": os.path.abspath(DATA_FILE),
         "source_size_bytes": source.st_size,
         "source_mtime_ns": source.st_mtime_ns,
+        "source_sha256": _sha256_file(DATA_FILE),
         "max_data_chars": MAX_DATA_CHARS,
         "val_split": VAL_SPLIT,
         "block_size": BLOCK_SIZE,
