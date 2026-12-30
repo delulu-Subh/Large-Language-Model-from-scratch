@@ -331,7 +331,7 @@ def test_editing_later_duplicate_message_does_not_change_auto_title(tmp_path):
     try:
         conversation = store.create_conversation()
         conversation_id = conversation["id"]
-        first_user = store.add_message(
+        store.add_message(
             conversation_id, "user", "Explain transformer attention."
         )
         store.update_title_from_first_message(

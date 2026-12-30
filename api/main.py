@@ -148,7 +148,6 @@ def create_app(
         """Stream a generated assistant turn while preserving the user's prompt."""
         def event_stream() -> Iterator[str]:
             generated: list[str] = []
-            completed = False
             try:
                 for chunk in active.stream_reply(
                     history,
@@ -170,7 +169,6 @@ def create_app(
                     conversation_id, "assistant", assistant_content
                 )
                 updated_conversation = store.get_conversation(conversation_id)
-                completed = True
                 yield _sse(
                     "done",
                     {"message": message, "conversation": updated_conversation},
