@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -127,6 +128,35 @@ def read_evaluation_jsonl(path: str | Path) -> list[dict[str, Any]]:
     if not examples:
         raise ValueError("Evaluation dataset contains no examples")
     return examples
+
+
+def validate_report_output_path(
+    output_path: str | Path,
+    *,
+    checkpoint_path: str | Path,
+    tokenizer_path: str | Path,
+    dataset_path: str | Path,
+) -> Path:
+    """Prevent a report write from replacing any of its input artifacts."""
+    output = Path(output_path).expanduser().resolve()
+    if output.exists() and output.is_dir():
+        raise ValueError("output must be a file path, not an existing directory")
+
+    protected_inputs = {
+        "checkpoint": checkpoint_path,
+        "tokenizer": tokenizer_path,
+        "dataset": dataset_path,
+    }
+    normalized_output = os.path.normcase(str(output))
+    for input_name, input_value in protected_inputs.items():
+        input_path = os.path.normcase(
+            str(Path(input_value).expanduser().resolve())
+        )
+        if normalized_output == input_path:
+            raise ValueError(
+                f"output path must be different from the {input_name} path"
+            )
+    return output
 
 
 def _aggregate(rows: list[dict[str, Any]]) -> dict[str, float]:
@@ -261,6 +291,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
+    output = validate_report_output_path(
+        args.output,
+        checkpoint_path=args.checkpoint,
+        tokenizer_path=args.tokenizer,
+        dataset_path=args.dataset,
+    )
     report = evaluate(
         args.checkpoint,
         args.tokenizer,
@@ -268,7 +304,6 @@ def main() -> None:
         device=args.device,
         max_new_tokens=args.max_new_tokens,
     )
-    output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report["evaluation"], indent=2, ensure_ascii=False))

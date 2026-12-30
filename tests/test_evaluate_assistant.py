@@ -3,6 +3,7 @@ import json
 import pytest
 
 from evaluate_assistant import (
+    validate_report_output_path,
     exact_match,
     read_evaluation_jsonl,
     rouge_l_f1,
@@ -152,3 +153,36 @@ def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
         set(row["scores"]) == {"exact_match", "token_f1", "rouge_l_f1"}
         for row in report["results"]
     )
+
+
+
+@pytest.mark.parametrize("input_field", ["checkpoint", "tokenizer", "dataset"])
+def test_evaluation_report_rejects_output_that_would_overwrite_input(
+    tmp_path, input_field
+):
+    inputs = {
+        "checkpoint": tmp_path / "model.pt",
+        "tokenizer": tmp_path / "tokenizer.json",
+        "dataset": tmp_path / "evaluation.jsonl",
+    }
+
+    with pytest.raises(
+        ValueError,
+        match=f"output path must be different from the {input_field} path",
+    ):
+        validate_report_output_path(
+            inputs[input_field],
+            checkpoint_path=inputs["checkpoint"],
+            tokenizer_path=inputs["tokenizer"],
+            dataset_path=inputs["dataset"],
+        )
+
+
+def test_evaluation_report_rejects_existing_directory(tmp_path):
+    with pytest.raises(ValueError, match="output must be a file path"):
+        validate_report_output_path(
+            tmp_path,
+            checkpoint_path=tmp_path / "model.pt",
+            tokenizer_path=tmp_path / "tokenizer.json",
+            dataset_path=tmp_path / "evaluation.jsonl",
+        )
