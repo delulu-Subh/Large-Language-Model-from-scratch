@@ -138,7 +138,12 @@ def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
         max_new_tokens=2,
     )
 
+    from checkpoint_utils import sha256_file
+
     assert report["model"]["parameters"] == model.num_parameters()
+    assert report["model"]["checkpoint_sha256"] == sha256_file(checkpoint_path)
+    assert report["model"]["tokenizer_sha256"] == sha256_file(tokenizer_path)
+    assert report["evaluation"]["dataset_sha256"] == sha256_file(dataset_path)
     assert report["evaluation"]["examples"] == 2
     assert report["evaluation"]["decoding"]["strategy"] == "greedy_argmax"
     assert set(report["evaluation"]["by_category"]) == {"factual", "definitions"}

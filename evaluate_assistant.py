@@ -21,7 +21,11 @@ import torch
 
 from chat import _trim_history, generate_reply
 from chat_format import DEFAULT_SYSTEM_PROMPT, validate_messages
-from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
+from checkpoint_utils import (
+    load_model_checkpoint,
+    sha256_file,
+    validate_tokenizer_checkpoint,
+)
 from tokenizer import BPETokenizer
 
 
@@ -204,7 +208,9 @@ def evaluate(
         "model": {
             "name": "MiniGPT",
             "checkpoint": str(Path(checkpoint_path)),
+            "checkpoint_sha256": sha256_file(checkpoint_path),
             "tokenizer": str(Path(tokenizer_path)),
+            "tokenizer_sha256": sha256_file(tokenizer_path),
             "device": str(resolved_device),
             "parameters": model.num_parameters(),
             "checkpoint_step": checkpoint.get("step"),
@@ -213,6 +219,7 @@ def evaluate(
         },
         "evaluation": {
             "dataset": str(Path(dataset_path)),
+            "dataset_sha256": sha256_file(dataset_path),
             "examples": len(results),
             "decoding": {
                 "strategy": "greedy_argmax",
