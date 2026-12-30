@@ -10,7 +10,7 @@ import torch
 
 from chat import _trim_history, iter_reply_chunks
 from chat_format import DEFAULT_SYSTEM_PROMPT
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
 from tokenizer import BPETokenizer
 
 
@@ -41,6 +41,9 @@ class MiniGPTRuntime:
             self.checkpoint_path, self.device
         )
         self.tokenizer = BPETokenizer.load(self.tokenizer_path)
+        self.tokenizer_fingerprint_verified = validate_tokenizer_checkpoint(
+            self.tokenizer_path, self.checkpoint
+        )
         if len(self.tokenizer) != self.model.config.vocab_size:
             raise ValueError(
                 f"Tokenizer vocabulary ({len(self.tokenizer)}) does not match "
@@ -67,6 +70,7 @@ class MiniGPTRuntime:
             "validation_loss": self.checkpoint.get("val_loss"),
             "instruction_tuned": training_method == "assistant_only_sft",
             "training_method": training_method,
+            "tokenizer_fingerprint_verified": self.tokenizer_fingerprint_verified,
             "external_llm": False,
         }
 

@@ -21,7 +21,7 @@ import torch
 
 from chat import _trim_history, generate_reply
 from chat_format import DEFAULT_SYSTEM_PROMPT, validate_messages
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
 from tokenizer import BPETokenizer
 
 
@@ -155,6 +155,9 @@ def evaluate(
     )
     model, checkpoint = load_model_checkpoint(checkpoint_path, resolved_device)
     tokenizer = BPETokenizer.load(tokenizer_path)
+    fingerprint_verified = validate_tokenizer_checkpoint(
+        tokenizer_path, checkpoint
+    )
     if len(tokenizer) != model.config.vocab_size:
         raise ValueError(
             f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
@@ -206,6 +209,7 @@ def evaluate(
             "parameters": model.num_parameters(),
             "checkpoint_step": checkpoint.get("step"),
             "validation_loss": checkpoint.get("val_loss"),
+            "tokenizer_fingerprint_verified": fingerprint_verified,
         },
         "evaluation": {
             "dataset": str(Path(dataset_path)),

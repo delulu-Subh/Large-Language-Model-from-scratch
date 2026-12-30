@@ -12,7 +12,7 @@ from chat_format import (
     END_TURN_TOKEN,
     encode_prompt,
 )
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
 from tokenizer import BPETokenizer
 
 
@@ -260,6 +260,9 @@ def run_chat(args: argparse.Namespace) -> None:
     )
     model, checkpoint = load_model_checkpoint(args.checkpoint, device)
     tokenizer = BPETokenizer.load(args.tokenizer)
+    fingerprint_verified = validate_tokenizer_checkpoint(
+        args.tokenizer, checkpoint
+    )
     if len(tokenizer) != model.config.vocab_size:
         raise ValueError(
             f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
@@ -269,6 +272,10 @@ def run_chat(args: argparse.Namespace) -> None:
     print("MiniGPT local chat")
     print(f"Model parameters: {model.num_parameters():,} | Device: {device}")
     print(f"Checkpoint step: {checkpoint.get('step', 'unknown')}")
+    print(
+        "Tokenizer fingerprint: "
+        + ("verified" if fingerprint_verified else "legacy / unverified")
+    )
     print("Commands: /reset, /exit")
     print("No hosted LLM API is used. Response quality depends on model training.\n")
 

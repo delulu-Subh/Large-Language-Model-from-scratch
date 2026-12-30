@@ -10,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from checkpoint_utils import load_model_checkpoint
+from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
 from tokenizer import BPETokenizer
 
 
@@ -55,6 +55,9 @@ def inspect(checkpoint_path: str, tokenizer_path: str) -> dict[str, object]:
     # CPU-only inspection avoids consuming accelerator memory.
     model, checkpoint = load_model_checkpoint(checkpoint_file, "cpu")
     tokenizer = BPETokenizer.load(str(tokenizer_file))
+    fingerprint_verified = validate_tokenizer_checkpoint(
+        tokenizer_file, checkpoint
+    )
     config = model.config
 
     # named_parameters() deduplicates tied token-embedding/LM-head weights.
@@ -71,6 +74,7 @@ def inspect(checkpoint_path: str, tokenizer_path: str) -> dict[str, object]:
         "tokenizer_vocab_size": len(tokenizer),
         "model_vocab_size": config.vocab_size,
         "tokenizer_matches_model": len(tokenizer) == config.vocab_size,
+        "tokenizer_fingerprint_verified": fingerprint_verified,
         "architecture": {
             "layers": config.n_layer,
             "attention_heads": config.n_head,
