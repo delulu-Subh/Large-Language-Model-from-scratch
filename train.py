@@ -589,10 +589,24 @@ def save_checkpoint(
     step: int,
     val_loss: float,
     rng_state: dict | None = None,
+    best_val_loss: float | None = None,
 ) -> None:
+    # Keep the current checkpoint's score distinct from the best score observed
+    # across the full run. Periodic resume checkpoints may be worse than the
+    # historical best, but must not reset the selection threshold on resume.
+    recorded_best_val_loss = (
+        val_loss if best_val_loss is None else best_val_loss
+    )
+    if (
+        isinstance(recorded_best_val_loss, bool)
+        or not isinstance(recorded_best_val_loss, (int, float))
+        or not math.isfinite(float(recorded_best_val_loss))
+    ):
+        raise ValueError("best_val_loss must be a finite number")
     save_checkpoint_atomic({
         "step": step,
         "val_loss": val_loss,
+        "best_val_loss": float(recorded_best_val_loss),
         "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
         # Plain dictionaries remain compatible with PyTorch's restricted
@@ -654,12 +668,21 @@ def load_checkpoint(
             "the resumed run will not be bit-for-bit reproducible."
         )
 
+    saved_best_val_loss = ckpt.get("best_val_loss", ckpt["val_loss"])
+    if (
+        isinstance(saved_best_val_loss, bool)
+        or not isinstance(saved_best_val_loss, (int, float))
+        or not math.isfinite(float(saved_best_val_loss))
+    ):
+        raise ValueError("Checkpoint best_val_loss must be a finite number")
+
     print(
         f"Resumed from {CHECKPOINT_PATH} "
-        f"(step={ckpt['step']}, val_loss={ckpt['val_loss']:.4f})"
+        f"(step={ckpt['step']}, val_loss={ckpt['val_loss']:.4f}, "
+        f"best_val_loss={float(saved_best_val_loss):.4f})"
     )
 
-    return ckpt["step"], ckpt["val_loss"]
+    return ckpt["step"], float(saved_best_val_loss)
 
 
 # ===========================================================================
@@ -733,8 +756,9 @@ def train(resume: bool = False) -> None:
             if losses["val"] < best_val_loss:
                 best_val_loss = losses["val"]
                 save_checkpoint(
-                    model, optimizer, step, best_val_loss,
+                    model, optimizer, step, losses["val"],
                     rng_state=evaluation_rng_state,
+                    best_val_loss=best_val_loss,
                 )
 
         elif step > 0 and step % SAVE_INTERVAL == 0:
@@ -743,9 +767,11 @@ def train(resume: bool = False) -> None:
             # the loop will not repeat this validation, so preserve the RNG
             # state after validation rather than replaying its random draws.
             post_evaluation_rng_state = capture_rng_state()
+            best_val_loss = min(best_val_loss, losses["val"])
             save_checkpoint(
                 model, optimizer, step, losses["val"],
                 rng_state=post_evaluation_rng_state,
+                best_val_loss=best_val_loss,
             )
 
         x, y = get_batch("train", DEVICE)
@@ -789,12 +815,14 @@ def train(resume: bool = False) -> None:
         f"Final val loss: {losses['val']:.4f}"
     )
 
+    best_val_loss = min(best_val_loss, losses["val"])
     save_checkpoint(
         model,
         optimizer,
         MAX_ITERS,
         losses["val"],
         rng_state=final_checkpoint_rng_state,
+        best_val_loss=best_val_loss,
     )
 
 

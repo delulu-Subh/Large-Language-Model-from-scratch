@@ -364,6 +364,34 @@ def test_restore_rng_state_warns_when_cuda_device_count_differs(monkeypatch):
         assert train.restore_rng_state(state) is True
 
 
+def test_load_legacy_checkpoint_without_best_loss_uses_checkpoint_val_loss(
+    tmp_path, monkeypatch
+):
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_path = tmp_path / "legacy-best-loss.pt"
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"paired": true}', encoding="utf-8")
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+
+    train.save_checkpoint(model, optimizer, step=4, val_loss=1.25)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    checkpoint.pop("best_val_loss")
+    torch.save(checkpoint, checkpoint_path)
+
+    _, best_val_loss = train.load_checkpoint(model, optimizer, "cpu")
+    assert best_val_loss == 1.25
+
+
 def test_legacy_checkpoint_without_rng_state_is_recognized():
     assert train.restore_rng_state(None) is False
     assert train.restore_rng_state({}) is False
@@ -391,7 +419,9 @@ def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, mo
 
     np.random.seed(1937)
     torch.manual_seed(9271)
-    train.save_checkpoint(model, optimizer, step=4, val_loss=1.25)
+    train.save_checkpoint(
+        model, optimizer, step=4, val_loss=1.25, best_val_loss=0.75
+    )
 
     # Add the deterministic mask buffers present in pre-optimization
     # checkpoints so the training-resume path exercises legacy compatibility.
@@ -413,7 +443,7 @@ def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, mo
     start_step, best_val_loss = train.load_checkpoint(model, optimizer, "cpu")
 
     assert start_step == 4
-    assert best_val_loss == 1.25
+    assert best_val_loss == 0.75
     assert np.random.randint(0, 2**31, size=8).tolist() == expected_numpy
     assert torch.randint(0, 2**31, (8,)).tolist() == expected_torch
 

@@ -349,16 +349,23 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
     checkpoint_path = tmp_path / "periodic-checkpoint.pt"
 
     evaluation_rng_states = []
+    evaluation_losses = []
     checkpoint_rng_states = {}
     original_estimate_loss = train.estimate_loss
 
     def capture_evaluation_state(model, device):
         losses = original_estimate_loss(model, device)
         evaluation_rng_states.append(train.capture_rng_state())
+        evaluation_losses.append(losses["val"])
         return losses
 
-    def capture_saved_checkpoint(model, optimizer, step, val_loss, rng_state=None):
-        checkpoint_rng_states[step] = rng_state
+    def capture_saved_checkpoint(
+        model, optimizer, step, val_loss, rng_state=None, best_val_loss=None
+    ):
+        checkpoint_rng_states[step] = {
+            "rng_state": rng_state,
+            "best_val_loss": best_val_loss,
+        }
 
     monkeypatch.setattr(train, "estimate_loss", capture_evaluation_state)
     monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
@@ -407,9 +414,12 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
         # Evaluations occur at steps 0, 1 (periodic save), 2, then final.
         assert len(evaluation_rng_states) == 4
         assert 1 in checkpoint_rng_states
-        saved_state = checkpoint_rng_states[1]
+        saved_checkpoint = checkpoint_rng_states[1]
+        saved_state = saved_checkpoint["rng_state"]
         post_validation_state = evaluation_rng_states[1]
 
+        assert saved_checkpoint["best_val_loss"] == min(evaluation_losses[:2])
+        assert checkpoint_rng_states[3]["best_val_loss"] == min(evaluation_losses)
         assert saved_state["numpy"] == post_validation_state["numpy"]
         assert torch.equal(
             saved_state["torch_cpu"],
