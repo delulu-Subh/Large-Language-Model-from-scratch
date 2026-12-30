@@ -397,6 +397,10 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
     cuda_rng_states = (
         torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
     )
+    mps_backend = train._available_mps_rng_backend()
+    mps_rng_state = (
+        mps_backend.get_rng_state() if mps_backend is not None else None
+    )
     try:
         train.train(resume=False)
 
@@ -411,7 +415,14 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
             saved_state["torch_cpu"],
             post_validation_state["torch_cpu"],
         )
-        assert saved_state["torch_cuda"] == post_validation_state["torch_cuda"]
+        assert len(saved_state["torch_cuda"]) == len(post_validation_state["torch_cuda"])
+        assert all(
+            torch.equal(actual, expected)
+            for actual, expected in zip(
+                saved_state["torch_cuda"],
+                post_validation_state["torch_cuda"],
+            )
+        )
         if saved_state.get("torch_mps") is not None:
             assert torch.equal(
                 saved_state["torch_mps"],
@@ -423,6 +434,8 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
         torch.set_rng_state(torch_rng_state)
         if cuda_rng_states is not None:
             torch.cuda.set_rng_state_all(cuda_rng_states)
+        if mps_backend is not None and mps_rng_state is not None:
+            mps_backend.set_rng_state(mps_rng_state)
 
 
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
