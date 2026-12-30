@@ -183,3 +183,58 @@ def test_interrupted_token_pair_replacement_removes_old_manifest(
         train.prepare_data()
 
     assert not manifest.exists()
+
+
+
+def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_path):
+    from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
+
+    _source, tokenizer_path, train_bin, val_bin, _manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    checkpoint_path = tmp_path / "pretrained.pt"
+
+    overrides = {
+        "CHECKPOINT_PATH": str(checkpoint_path),
+        "BLOCK_SIZE": 16,
+        "N_LAYER": 1,
+        "N_HEAD": 2,
+        "N_EMBD": 8,
+        "DROPOUT": 0.0,
+        "BIAS": True,
+        "BATCH_SIZE": 2,
+        "MAX_ITERS": 2,
+        "LEARNING_RATE": 1e-3,
+        "WEIGHT_DECAY": 0.01,
+        "BETA1": 0.9,
+        "BETA2": 0.95,
+        "GRAD_CLIP": 1.0,
+        "WARMUP_ITERS": 0,
+        "LR_DECAY_ITERS": 2,
+        "MIN_LR": 1e-5,
+        "EVAL_INTERVAL": 1,
+        "SAVE_INTERVAL": 1,
+        "EVAL_ITERS": 1,
+        "LOG_INTERVAL": 1,
+        "SEED": 123,
+        "DEVICE": "cpu",
+        "ACTIVE_CONFIG": None,
+    }
+    for name, value in overrides.items():
+        monkeypatch.setattr(train, name, value)
+
+    try:
+        train.train(resume=False)
+
+        assert checkpoint_path.is_file()
+        model, metadata = load_model_checkpoint(checkpoint_path, "cpu")
+        tokenizer = BPETokenizer.load(str(tokenizer_path))
+        assert model.config.block_size == 16
+        assert model.config.n_layer == 1
+        assert model.config.vocab_size == len(tokenizer)
+        assert metadata["step"] == 2
+        assert metadata["rng_state"]["numpy"]["bit_generator"] == "MT19937"
+        assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
+        assert train_bin.is_file() and val_bin.is_file()
+    finally:
+        train.clear_batch_cache()
