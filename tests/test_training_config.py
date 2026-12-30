@@ -258,6 +258,43 @@ def test_config_rejects_collision_with_pretraining_staging_path():
         config.validate()
 
 
+def test_config_rejects_data_dir_that_is_an_existing_file(tmp_path):
+    from config import Config
+
+    data_file = tmp_path / "not-a-directory"
+    data_file.write_text("not a directory", encoding="utf-8")
+    config = Config()
+    config.paths.data_dir = str(data_file)
+
+    with pytest.raises(ValueError, match="data_dir path must not be an existing file"):
+        config.validate()
+
+
+def test_config_rejects_data_dir_nested_beneath_an_existing_file(tmp_path):
+    from config import Config
+
+    data_file = tmp_path / "not-a-directory"
+    data_file.write_text("not a directory", encoding="utf-8")
+    config = Config()
+    config.paths.data_dir = str(data_file / "nested")
+
+    with pytest.raises(ValueError, match="data_dir path must not be an existing file"):
+        config.validate()
+
+
+def test_config_rejects_data_dir_colliding_with_cache_staging_file():
+    from config import Config
+
+    config = Config()
+    config.paths.data_dir = f"{config.paths.train_bin}.tmp"
+
+    with pytest.raises(
+        ValueError,
+        match="data_dir path must not equal or be nested beneath the train_cache_staging path",
+    ):
+        config.validate()
+
+
 def test_config_rejects_pretraining_manifest_path_collision():
     from config import Config
 

@@ -252,12 +252,13 @@ class Config:
                 str(Path(self.paths.data_dir).expanduser().resolve())
             )
         )
-        for name, resolved_path in resolved_paths.items():
-            file_path = Path(resolved_path)
-            if data_dir_path == file_path or file_path in data_dir_path.parents:
-                raise ValueError(
-                    f"data_dir path must not equal or be nested beneath the {name} file path"
-                )
+        existing_ancestor = data_dir_path
+        while not existing_ancestor.exists() and existing_ancestor != existing_ancestor.parent:
+            existing_ancestor = existing_ancestor.parent
+        if existing_ancestor.exists() and not existing_ancestor.is_dir():
+            raise ValueError(
+                "data_dir path must not be an existing file or be nested beneath a file"
+            )
 
         manifest_path = os.path.normcase(
             str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
@@ -281,6 +282,13 @@ class Config:
             ),
         }
         all_paths.update(staging_paths)
+
+        for name, resolved_path in all_paths.items():
+            file_path = Path(resolved_path)
+            if data_dir_path == file_path or file_path in data_dir_path.parents:
+                raise ValueError(
+                    f"data_dir path must not equal or be nested beneath the {name} path"
+                )
 
         names = list(all_paths)
         for index, name in enumerate(names):
