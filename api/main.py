@@ -1,0 +1,244 @@
+"""FastAPI application for the local MiniGPT chat interface."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from api.runtime import MiniGPTRuntime
+from api.store import SQLiteConversationStore
+
+logger = logging.getLogger("minigpt.api")
+
+
+class RenameConversationRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+
+
+class ChatRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=12_000)
+    temperature: float = Field(default=0.7, gt=0.0, le=2.0)
+    top_k: int = Field(default=40, ge=0, le=10_000)
+    top_p: float = Field(default=0.9, gt=0.0, le=1.0)
+    max_new_tokens: int = Field(default=128, ge=1, le=4096)
+
+
+def _sse(event: str, payload: dict[str, Any]) -> str:
+    return (
+        f"event: {event}\n"
+        f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    )
+
+
+def create_app(
+    *,
+    runtime: Any | None = None,
+    db_path: str | Path | None = None,
+    checkpoint_path: str | Path | None = None,
+    tokenizer_path: str | Path | None = None,
+) -> FastAPI:
+    database = db_path or os.getenv(
+        "MINIGPT_DB_PATH", "instance/minigpt.sqlite3"
+    )
+    store = SQLiteConversationStore(database)
+
+    model_checkpoint = checkpoint_path or os.getenv(
+        "MINIGPT_CHECKPOINT", "checkpoint_50mb.pt"
+    )
+    model_tokenizer = tokenizer_path or os.getenv(
+        "MINIGPT_TOKENIZER", "tokenizer.json"
+    )
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        if application.state.runtime is None:
+            try:
+                application.state.runtime = MiniGPTRuntime(
+                    model_checkpoint, model_tokenizer,
+                    device=os.getenv("MINIGPT_DEVICE"),
+                )
+                application.state.runtime_error = None
+            except Exception as exc:
+                # Keep the UI/API up so an unavailable checkpoint is visible
+                # as a model-status error rather than a connection failure.
+                logger.exception("MiniGPT model failed to load")
+                application.state.runtime_error = (
+                    f"{type(exc).__name__}: {exc}"
+                )
+        yield
+
+    application = FastAPI(
+        title="MiniGPT API",
+        version="0.1.0",
+        description="Local API for the independently trained MiniGPT model.",
+        lifespan=lifespan,
+    )
+    application.state.runtime = runtime
+    application.state.runtime_error = None
+    application.state.store = store
+
+    def require_runtime():
+        active = application.state.runtime
+        if active is None:
+            raise HTTPException(
+                status_code=503,
+                detail="MiniGPT model is not available. Check the local checkpoint and tokenizer.",
+            )
+        return active
+
+    @application.get("/api/health")
+    def health() -> dict[str, Any]:
+        active = application.state.runtime
+        return {
+            "status": "ready" if active is not None else "model_unavailable",
+            "model_loaded": active is not None,
+            "model_error": application.state.runtime_error,
+            "external_llm": False,
+        }
+
+    @application.get("/api/model")
+    def model_info() -> dict[str, Any]:
+        active = application.state.runtime
+        if active is None:
+            return {
+                "name": "MiniGPT",
+                "status": "unavailable",
+                "external_llm": False,
+                "error": application.state.runtime_error,
+            }
+        return active.model_info()
+
+    @application.get("/api/conversations")
+    def list_conversations() -> list[dict[str, Any]]:
+        return store.list_conversations()
+
+    @application.post("/api/conversations", status_code=201)
+    def create_conversation() -> dict[str, Any]:
+        return store.create_conversation()
+
+    @application.get("/api/conversations/{conversation_id}")
+    def get_conversation(conversation_id: str) -> dict[str, Any]:
+        conversation = store.get_conversation(conversation_id)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return conversation
+
+    @application.get("/api/conversations/{conversation_id}/messages")
+    def list_messages(conversation_id: str) -> list[dict[str, Any]]:
+        if store.get_conversation(conversation_id) is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return store.list_messages(conversation_id)
+
+    @application.patch("/api/conversations/{conversation_id}")
+    def rename_conversation(
+        conversation_id: str, request: RenameConversationRequest
+    ) -> dict[str, Any]:
+        title = request.title.strip()
+        if not title:
+            raise HTTPException(status_code=422, detail="Title cannot be blank")
+        conversation = store.update_title(conversation_id, title)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return conversation
+
+    @application.delete("/api/conversations/{conversation_id}", status_code=204)
+    def delete_conversation(conversation_id: str) -> None:
+        if not store.delete_conversation(conversation_id):
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        return None
+
+    @application.post("/api/conversations/{conversation_id}/messages")
+    def send_message(
+        conversation_id: str, request: ChatRequest
+    ) -> StreamingResponse:
+        active = require_runtime()
+        conversation = store.get_conversation(conversation_id)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        content = request.content.strip()
+        if not content:
+            raise HTTPException(status_code=422, detail="Message cannot be blank")
+
+        previous_messages = store.list_messages(conversation_id)
+        store.add_message(conversation_id, "user", content)
+        if not previous_messages:
+            store.update_title_from_first_message(conversation_id, content)
+
+        system_prompt = getattr(
+            active, "system_prompt",
+            "You are MiniGPT, a concise and careful conversational assistant.",
+        )
+        history = [
+            {"role": "system", "content": system_prompt},
+            *[
+                {"role": message["role"], "content": message["content"]}
+                for message in previous_messages
+            ],
+            {"role": "user", "content": content},
+        ]
+
+        def event_stream() -> Iterator[str]:
+            generated: list[str] = []
+            try:
+                for chunk in active.stream_reply(
+                    history,
+                    max_new_tokens=request.max_new_tokens,
+                    temperature=request.temperature,
+                    top_k=request.top_k,
+                    top_p=request.top_p,
+                ):
+                    generated.append(chunk)
+                    yield _sse("token", {"text": chunk})
+
+                assistant_content = "".join(generated).strip()
+                if not assistant_content:
+                    assistant_content = (
+                        "I could not produce a response. This checkpoint may "
+                        "need additional instruction fine-tuning."
+                    )
+                message = store.add_message(
+                    conversation_id, "assistant", assistant_content
+                )
+                updated_conversation = store.get_conversation(conversation_id)
+                yield _sse(
+                    "done",
+                    {"message": message, "conversation": updated_conversation},
+                )
+            except Exception:
+                logger.exception("MiniGPT generation failed")
+                yield _sse(
+                    "error",
+                    {"message": "Generation failed. Check the local model and server logs."},
+                )
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
+    frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    if frontend_dist.is_dir():
+        from fastapi.staticfiles import StaticFiles
+
+        application.mount(
+            "/", StaticFiles(directory=frontend_dist, html=True), name="frontend"
+        )
+
+    return application
+
+
+app = create_app()
