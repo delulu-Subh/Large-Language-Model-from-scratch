@@ -3,11 +3,14 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
-from chat import _apply_top_p, _trim_history, generate_reply
+from chat import _apply_top_p, _trim_history, generate_reply, iter_reply_chunks
 from chat_format import END_TURN_TOKEN
 
 
 class ByteTokenizer:
+    def __init__(self):
+        self.vocab = {index: bytes([index]) for index in range(256)}
+
     def encode(self, text: str) -> list[int]:
         return list(text.encode("utf-8"))
 
@@ -95,3 +98,37 @@ def test_history_trimming_rejects_single_oversized_user_prompt():
         assert "latest user message exceed" in str(exc)
     else:
         raise AssertionError("Expected oversized prompt to raise ValueError")
+
+
+
+def test_incremental_stream_suppresses_stop_marker_and_preserves_unicode():
+    tokenizer = ByteTokenizer()
+    expected = "MiniGPT says: नमस्ते — 東京 🙂"
+    model = ScriptedModel(expected + END_TURN_TOKEN)
+    chunks = list(iter_reply_chunks(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Say hello in multiple languages."}],
+        max_new_tokens=128,
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+    ))
+    assert "".join(chunks) == expected
+    assert END_TURN_TOKEN not in "".join(chunks)
+
+
+def test_incremental_stream_flushes_partial_stop_prefix_at_token_limit():
+    tokenizer = ByteTokenizer()
+    partial = "answer<|end"
+    model = ScriptedModel(partial)
+    chunks = list(iter_reply_chunks(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Answer briefly."}],
+        max_new_tokens=len(partial.encode("utf-8")),
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+    ))
+    assert "".join(chunks) == partial
