@@ -692,3 +692,17 @@ def test_generation_returns_actionable_context_error_and_keeps_prompt(tmp_path):
         ).json()
         assert len(messages) == 1
         assert messages[0]["role"] == "user"
+
+
+def test_api_rejects_non_finite_sampling_temperature(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "non-finite-temperature.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Hello", "temperature": float("nan")},
+        )
+        assert response.status_code == 422

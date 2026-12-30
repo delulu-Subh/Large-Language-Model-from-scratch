@@ -32,7 +32,9 @@ class ArchiveConversationRequest(BaseModel):
 
 class GenerationSettings(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=4000)
-    temperature: float = Field(default=0.7, gt=0.0, le=2.0)
+    temperature: float = Field(
+        default=0.7, gt=0.0, le=2.0, allow_inf_nan=False
+    )
     top_k: int = Field(default=40, ge=0, le=10_000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
     max_new_tokens: int = Field(default=128, ge=1, le=4096)

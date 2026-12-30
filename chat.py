@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import math
 import torch
 from torch.nn import functional as F
 
@@ -140,8 +141,8 @@ def _iter_reply_chunks_impl(
     """
     if max_new_tokens < 1:
         raise ValueError("max_new_tokens must be positive")
-    if temperature <= 0:
-        raise ValueError("temperature must be greater than zero")
+    if not math.isfinite(temperature) or temperature <= 0:
+        raise ValueError("temperature must be finite and greater than zero")
     if top_k < 0:
         raise ValueError("top_k must be zero (disabled) or positive")
     if not 0.0 < top_p <= 1.0:

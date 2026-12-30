@@ -255,3 +255,17 @@ def test_history_trimming_rejects_prompt_that_fills_context_window():
     ]
     with pytest.raises(ValueError, match="leave no room for generation"):
         _trim_history(messages, tokenizer, block_size=64, max_new_tokens=32)
+
+
+def test_sampling_rejects_non_finite_temperature():
+    tokenizer = ByteTokenizer()
+    model = ScriptedModel("test")
+    for temperature in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="temperature must be finite"):
+            list(iter_reply_chunks(
+                model,
+                tokenizer,
+                [{"role": "user", "content": "Hello"}],
+                temperature=temperature,
+                max_new_tokens=2,
+            ))
