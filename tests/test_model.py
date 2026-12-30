@@ -49,3 +49,56 @@ def test_generation_never_exceeds_model_context_window():
     generated = model.generate(prompt, max_new_tokens=20, top_k=5)
     assert generated.shape == (1, 23)
     assert generated.shape[1] > model.config.block_size
+
+
+def test_gpt_generate_temperature_zero_uses_greedy_argmax():
+    model = tiny_model().eval()
+    with torch.no_grad():
+        model.lm_head.weight.zero_()
+        model.lm_head.weight[17].fill_(1.0)
+    prompt = torch.tensor([[1, 2, 3]])
+    generated = model.generate(
+        prompt,
+        max_new_tokens=3,
+        temperature=0,
+        top_k=0,
+    )
+    assert generated[:, -3:].tolist() == [[17, 17, 17]]
+
+
+def test_gpt_generate_rejects_invalid_temperature_and_top_k():
+    import pytest
+
+    model = tiny_model().eval()
+    prompt = torch.tensor([[1, 2]])
+    for temperature in (float("nan"), float("inf"), -0.1):
+        with pytest.raises(ValueError, match="temperature must be finite"):
+            model.generate(prompt, max_new_tokens=1, temperature=temperature)
+
+    with pytest.raises(ValueError, match="top_k"):
+        model.generate(prompt, max_new_tokens=1, top_k=-1)
+
+
+def test_gpt_generate_zero_tokens_is_a_no_op_and_top_k_zero_disables_filter():
+    model = tiny_model().eval()
+    prompt = torch.tensor([[1, 2, 3]])
+    unchanged = model.generate(prompt, max_new_tokens=0)
+    assert torch.equal(unchanged, prompt)
+
+    generated = model.generate(
+        prompt,
+        max_new_tokens=2,
+        temperature=0.8,
+        top_k=0,
+    )
+    assert generated.shape == (1, 5)
+
+
+def test_model_rejects_all_masked_targets_instead_of_returning_nan():
+    import pytest
+
+    model = tiny_model()
+    tokens = torch.randint(0, 300, (2, 8))
+    labels = torch.full_like(tokens, -100)
+    with pytest.raises(ValueError, match="no supervised positions"):
+        model(tokens, targets=labels)

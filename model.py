@@ -401,6 +401,13 @@ class GPT(nn.Module):
               5. Sample from the resulting distribution
               6. Append the sampled token to the sequence and repeat
         """
+        if max_new_tokens < 0:
+            raise ValueError("max_new_tokens must be non-negative")
+        if not math.isfinite(temperature) or temperature < 0:
+            raise ValueError("temperature must be finite and non-negative")
+        if top_k is not None and top_k < 0:
+            raise ValueError("top_k must be zero (disabled) or positive")
+
         for _ in range(max_new_tokens):
 
             # Truncate to block_size if the sequence grew too long
@@ -411,22 +418,24 @@ class GPT(nn.Module):
             logits, _ = self(idx_cond)          # logits: (1, 1, vocab_size)
             logits = logits[:, -1, :]           # just the last position: (1, vocab_size)
 
-            # Temperature scaling: divide logits before softmax.
-            # Low temp → sharper distribution (more deterministic)
-            # High temp → flatter distribution (more random)
-            logits = logits / temperature
+            if temperature == 0:
+                # Temperature zero is deterministic greedy decoding.
+                next_token = torch.argmax(logits, dim=-1, keepdim=True)
+            else:
+                # Temperature scaling sharpens or flattens the distribution.
+                logits = logits / temperature
 
-            # Top-k filtering: zero out everything outside the top-k
-            if top_k is not None:
-                top_values, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                # Replace all values below the k-th largest with -inf
-                logits[logits < top_values[:, [-1]]] = float('-inf')
+                # Top-k filtering: zero out everything outside the top-k.
+                if top_k:
+                    top_values, _ = torch.topk(
+                        logits, min(top_k, logits.size(-1))
+                    )
+                    logits[logits < top_values[:, [-1]]] = float("-inf")
 
-            # Convert logits to probabilities
-            probs = F.softmax(logits, dim=-1)   # (1, vocab_size)
-
-            # Sample one token from the distribution
-            next_token = torch.multinomial(probs, num_samples=1)  # (1, 1)
+                probabilities = F.softmax(logits, dim=-1)
+                next_token = torch.multinomial(
+                    probabilities, num_samples=1
+                )
 
             # Append to the running sequence
             idx = torch.cat([idx, next_token], dim=1)
