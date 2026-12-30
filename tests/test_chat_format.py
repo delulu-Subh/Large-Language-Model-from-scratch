@@ -96,9 +96,13 @@ def test_structural_markers_inside_user_content_are_escaped(marker):
         [{"role": "user", "content": f"Please print this literal marker: {marker}"}],
     )
     decoded = tokenizer.decode(token_ids)
+    escaped_content = escape_content_markers(
+        f"Please print this literal marker: {marker}"
+    )
 
-    assert f"<\\|{marker[2:]}" in decoded
-    assert marker not in decoded
+    assert escaped_content in decoded
+    expected_structural_occurrences = int(marker in {"<|user|>", "<|end|>"})
+    assert decoded.count(marker) == expected_structural_occurrences
     assert not any(loss_mask)
 
 
