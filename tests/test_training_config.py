@@ -196,6 +196,43 @@ def test_config_rejects_non_finite_optimizer_values():
             get_config(parser.parse_args(arguments))
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "path"),
+    [
+        ("raw_text", "tokenizer", "data/input.txt"),
+        ("raw_text", "train_bin", "data/input.txt"),
+        ("train_bin", "val_bin", "data/shared.bin"),
+        ("checkpoint", "tokenizer", "artifacts/shared.pt"),
+        ("checkpoint", "raw_text", "data/input.txt"),
+    ],
+)
+def test_config_rejects_colliding_pretraining_paths(first, second, path):
+    from config import Config
+
+    config = Config()
+    setattr(config.paths, first, path)
+    setattr(config.paths, second, path)
+
+    with pytest.raises(
+        ValueError,
+        match=f"{first} and {second} paths must not refer to the same file",
+    ):
+        config.validate()
+
+
+def test_config_rejects_pretraining_manifest_path_collision():
+    from config import Config
+
+    config = Config()
+    config.paths.raw_text = "data/pretraining_manifest.json"
+
+    with pytest.raises(
+        ValueError,
+        match="raw_text path must not overwrite the pretraining manifest",
+    ):
+        config.validate()
+
+
 def test_config_rejects_vocab_size_that_overflows_uint16_cache():
     parser = build_arg_parser()
     with pytest.raises(ValueError, match="unsigned 16-bit IDs"):

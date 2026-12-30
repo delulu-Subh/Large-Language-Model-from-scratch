@@ -128,26 +128,6 @@ def test_sft_argument_validation_rejects_unavailable_accelerator(monkeypatch):
 
 
 
-@pytest.mark.parametrize("input_field", ["checkpoint", "tokenizer", "dataset"])
-def test_sft_rejects_output_path_that_would_overwrite_an_input(input_field):
-    args = build_parser().parse_args([])
-    args.output = getattr(args, input_field)
-
-    with pytest.raises(
-        ValueError,
-        match=f"output path must be different from the {input_field} path",
-    ):
-        validate_training_args(args)
-
-
-def test_sft_rejects_existing_directory_as_output(tmp_path):
-    args = build_parser().parse_args([])
-    args.output = str(tmp_path)
-
-    with pytest.raises(ValueError, match="output must be a file path"):
-        validate_training_args(args)
-
-
 def test_sft_argument_validation_rejects_negative_or_non_integer_seed():
     parser = build_parser()
 

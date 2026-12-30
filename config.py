@@ -38,6 +38,7 @@ import argparse
 import math
 from dataclasses import dataclass, field, asdict
 from numbers import Integral, Real
+from pathlib import Path
 from typing import Optional
 
 
@@ -213,8 +214,48 @@ class Config:
             "log_file",
         )
         for name in path_fields:
-            if not isinstance(getattr(self.paths, name), str):
+            value = getattr(self.paths, name)
+            if not isinstance(value, str):
                 raise ValueError(f"{name} path must be a string")
+            if name != "log_file" and not value.strip():
+                raise ValueError(f"{name} path must not be blank")
+
+        # These paths are read from or written by the pretraining pipeline.
+        # Reject aliases (including existing symlinks and Windows case
+        # differences) before tokenization can overwrite a source artifact.
+        file_paths = {
+            "raw_text": self.paths.raw_text,
+            "tokenizer": self.paths.tokenizer,
+            "train_bin": self.paths.train_bin,
+            "val_bin": self.paths.val_bin,
+            "checkpoint": self.paths.checkpoint,
+        }
+        resolved_paths: dict[str, str] = {}
+        for name, value in file_paths.items():
+            try:
+                resolved_paths[name] = os.path.normcase(
+                    str(Path(value).expanduser().resolve())
+                )
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"{name} path cannot be resolved: {exc}") from exc
+
+        names = list(resolved_paths)
+        for index, name in enumerate(names):
+            for other_name in names[index + 1:]:
+                if resolved_paths[name] == resolved_paths[other_name]:
+                    raise ValueError(
+                        f"{name} and {other_name} paths must not refer to the same file"
+                    )
+
+        manifest_path = os.path.normcase(
+            str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
+        )
+        for name, resolved_path in resolved_paths.items():
+            if manifest_path == resolved_path:
+                raise ValueError(
+                    f"{name} path must not overwrite the pretraining manifest"
+                )
+
         if not isinstance(self.preset, str):
             raise ValueError("preset must be a string")
 
