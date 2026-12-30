@@ -115,7 +115,7 @@ def test_incremental_training_matches_original_bpe_merge_decisions():
     alphabet = "abcde 123!?\n"
     samples.extend(
         "".join(rng.choice(alphabet) for _ in range(rng.randint(5, 250)))
-        for _ in range(35)
+        for _ in range(120)
     )
 
     for sample in samples:

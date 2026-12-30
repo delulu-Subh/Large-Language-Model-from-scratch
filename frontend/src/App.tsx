@@ -606,7 +606,7 @@ export default function App() {
           <div className="local-status">
             <span className={`status-indicator ${modelReady ? "online" : "offline"}`} />
             <div>
-              <strong>{modelReady ? "Model loaded" : "Model unavailable"}</strong>
+              <strong>{modelReady ? (model?.instruction_tuned ? "Assistant model loaded" : "Base model loaded") : "Model unavailable"}</strong>
               <span>{modelReady ? `${formatParameters(model?.parameters)} parameters · ${model?.device}` : "Check checkpoint configuration"}</span>
             </div>
           </div>
@@ -618,6 +618,11 @@ export default function App() {
       </aside>
 
       <main className="main-panel">
+        {modelReady && !model?.instruction_tuned && (
+          <div className="model-training-warning" role="status">
+            This checkpoint has not been marked as instruction fine-tuned. It can generate text, but it is not yet a reliable conversational assistant. Run the SFT pipeline before evaluating instruction-following quality.
+          </div>
+        )}
         <header className="topbar">
           <div className="topbar-left">
             <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar">☰</button>

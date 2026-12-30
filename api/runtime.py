@@ -61,6 +61,11 @@ class MiniGPTRuntime:
             "device": str(self.device),
             "checkpoint_step": self.checkpoint.get("step"),
             "validation_loss": self.checkpoint.get("val_loss"),
+            "instruction_tuned": (
+                self.checkpoint.get("training", {}).get("method")
+                == "assistant_only_sft"
+            ),
+            "training_method": self.checkpoint.get("training", {}).get("method", "pretraining"),
             "external_llm": False,
         }
 

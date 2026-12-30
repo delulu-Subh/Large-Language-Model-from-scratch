@@ -33,8 +33,12 @@ def configure_paths(monkeypatch, tmp_path):
     return source, tokenizer, train_bin, val_bin, manifest
 
 
-def test_prepare_data_streams_tokens_and_writes_manifest(monkeypatch, tmp_path):
+@pytest.mark.parametrize("chunk_size", [1, 7, 31, 73, 256])
+def test_prepare_data_streams_tokens_and_writes_manifest(
+    monkeypatch, tmp_path, chunk_size
+):
     source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(train, "TOKENIZE_CHUNK_CHARS", chunk_size)
     vocab_size = train.prepare_data()
 
     assert vocab_size == 280

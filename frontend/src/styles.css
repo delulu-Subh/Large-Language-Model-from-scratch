@@ -254,3 +254,16 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   background: transparent;
   font-size: 9px;
 }
+
+
+.model-training-warning {
+  margin: 10px auto 0;
+  width: min(820px, calc(100% - 40px));
+  padding: 10px 13px;
+  border: 1px solid rgba(201, 160, 79, .24);
+  border-radius: 8px;
+  color: #d8c394;
+  background: rgba(201, 160, 79, .055);
+  font-size: 11px;
+  line-height: 1.55;
+}
