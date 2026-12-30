@@ -235,8 +235,8 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         "WARMUP_ITERS": 0,
         "LR_DECAY_ITERS": 2,
         "MIN_LR": 1e-5,
-        "EVAL_INTERVAL": 1,
-        "SAVE_INTERVAL": 1,
+        "EVAL_INTERVAL": 3,
+        "SAVE_INTERVAL": 2,
         "EVAL_ITERS": 1,
         "LOG_INTERVAL": 1,
         "SEED": 123,
@@ -263,7 +263,9 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         assert model.config.vocab_size == len(tokenizer)
         assert metadata["step"] == 2
         assert metadata["rng_state"]["numpy"]["bit_generator"] == "MT19937"
-        assert len(evaluation_rng_states) == 3  # step 0, step 1, final validation
+        # Step 0 is evaluated in the loop. Step 2 is only a periodic-save
+        # boundary, so final validation must be replayed when resuming at step 2.
+        assert len(evaluation_rng_states) == 2
         assert metadata["rng_state"]["numpy"] == evaluation_rng_states[-1]["numpy"]
         assert torch.equal(
             metadata["rng_state"]["torch_cpu"],
