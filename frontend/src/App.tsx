@@ -1,0 +1,605 @@
+import {
+  FormEvent,
+  KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+type Conversation = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at?: string;
+};
+
+type ModelInfo = {
+  name: string;
+  status: string;
+  parameters?: number;
+  layers?: number;
+  attention_heads?: number;
+  embedding_dimension?: number;
+  context_length?: number;
+  vocabulary_size?: number;
+  device?: string;
+  checkpoint_step?: number | null;
+  validation_loss?: number | null;
+  external_llm?: boolean;
+  error?: string;
+};
+
+type GenerationSettings = {
+  temperature: number;
+  top_k: number;
+  top_p: number;
+  max_new_tokens: number;
+};
+
+const DEFAULT_SETTINGS: GenerationSettings = {
+  temperature: 0.7,
+  top_k: 40,
+  top_p: 0.9,
+  max_new_tokens: 128
+};
+
+const newId = () => crypto.randomUUID();
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const payload = await response.json();
+    return payload.detail || payload.message || response.statusText;
+  } catch {
+    return response.statusText || "Request failed";
+  }
+}
+
+function formatParameters(value?: number): string {
+  if (!value) return "—";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return value.toLocaleString();
+}
+
+function parseSseFrame(frame: string): { event: string; data: any } | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  }
+  if (!data.length) return null;
+  try {
+    return { event, data: JSON.parse(data.join("\n")) };
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [model, setModel] = useState<ModelInfo | null>(null);
+  const [search, setSearch] = useState("");
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settings, setSettings] = useState<GenerationSettings>(() => {
+    try {
+      const saved = localStorage.getItem("minigpt-generation-settings");
+      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  });
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const response = await fetch("/api/conversations");
+      if (!response.ok) throw new Error(await readError(response));
+      setConversations(await response.json());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load chat history.");
+    }
+  }, []);
+
+  const loadModel = useCallback(async () => {
+    try {
+      const response = await fetch("/api/model");
+      if (!response.ok) throw new Error(await readError(response));
+      setModel(await response.json());
+    } catch {
+      setModel({ name: "MiniGPT", status: "unavailable", external_llm: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConversations();
+    void loadModel();
+  }, [loadConversations, loadModel]);
+
+  useEffect(() => {
+    if (!activeId) {
+      setMessages([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/conversations/${activeId}/messages`);
+        if (!response.ok) throw new Error(await readError(response));
+        const rows = await response.json();
+        if (!cancelled) {
+          setMessages(rows.map((row: Message) => ({ ...row, id: row.id || newId() })));
+          setError("");
+        }
+      } catch (reason) {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "Could not load conversation.");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: loading ? "auto" : "smooth" });
+  }, [messages, loading]);
+
+  useEffect(() => {
+    localStorage.setItem("minigpt-generation-settings", JSON.stringify(settings));
+  }, [settings]);
+
+  const filteredConversations = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return conversations;
+    return conversations.filter((conversation) =>
+      conversation.title.toLowerCase().includes(query)
+    );
+  }, [conversations, search]);
+
+  const createNewChat = () => {
+    if (loading) return;
+    setActiveId(null);
+    setMessages([]);
+    setInput("");
+    setError("");
+    setSidebarOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const openConversation = (id: string) => {
+    if (loading) return;
+    setActiveId(id);
+    setSidebarOpen(false);
+    setError("");
+  };
+
+  const updateAssistantMessage = (messageId: string, content: string) => {
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId ? { ...message, content } : message
+      )
+    );
+  };
+
+  const sendMessage = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const content = input.trim();
+    if (!content || loading || model?.status !== "ready") return;
+
+    setError("");
+    setInput("");
+    setLoading(true);
+
+    let conversationId = activeId;
+    try {
+      if (!conversationId) {
+        const created = await fetch("/api/conversations", { method: "POST" });
+        if (!created.ok) throw new Error(await readError(created));
+        const conversation: Conversation = await created.json();
+        conversationId = conversation.id;
+        setActiveId(conversationId);
+        setConversations((current) => [conversation, ...current]);
+      }
+
+      const userMessage: Message = {
+        id: newId(),
+        role: "user",
+        content
+      };
+      const assistantId = newId();
+      const assistantMessage: Message = {
+        id: assistantId,
+        role: "assistant",
+        content: ""
+      };
+      setMessages((current) => [...current, userMessage, assistantMessage]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const response = await fetch(
+        `/api/conversations/${conversationId}/messages`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content, ...settings }),
+          signal: controller.signal
+        }
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      if (!response.body) throw new Error("Streaming is not available in this browser.");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let assistantText = "";
+      let streamError = "";
+
+      const handleFrame = (frame: string) => {
+        const parsed = parseSseFrame(frame);
+        if (!parsed) return;
+        if (parsed.event === "token") {
+          assistantText += String(parsed.data.text || "");
+          updateAssistantMessage(assistantId, assistantText);
+        } else if (parsed.event === "done") {
+          const saved = parsed.data.message;
+          if (saved?.content) assistantText = saved.content;
+          updateAssistantMessage(assistantId, assistantText);
+          void loadConversations();
+        } else if (parsed.event === "error") {
+          streamError = parsed.data.message || "Generation failed.";
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let separator = buffer.indexOf("\n\n");
+        while (separator >= 0) {
+          const frame = buffer.slice(0, separator);
+          buffer = buffer.slice(separator + 2);
+          handleFrame(frame);
+          separator = buffer.indexOf("\n\n");
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) handleFrame(buffer);
+
+      if (streamError) {
+        updateAssistantMessage(assistantId, assistantText || streamError);
+        setError(streamError);
+      }
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "AbortError") {
+        setError("Generation stopped.");
+      } else {
+        const message = reason instanceof Error ? reason.message : "Generation failed.";
+        setError(message);
+        setMessages((current) => {
+          if (!current.length) return current;
+          const last = current[current.length - 1];
+          if (last.role === "assistant" && !last.content) {
+            return current.slice(0, -1);
+          }
+          return current;
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setLoading(false);
+      void loadConversations();
+      textareaRef.current?.focus();
+    }
+  };
+
+  const stopGeneration = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
+
+  const renameConversation = async (conversation: Conversation) => {
+    const title = window.prompt("Rename conversation", conversation.title);
+    if (!title?.trim()) return;
+    try {
+      const response = await fetch(`/api/conversations/${conversation.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title.trim() })
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      const renamed = await response.json();
+      setConversations((current) =>
+        current.map((item) => item.id === renamed.id ? renamed : item)
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Rename failed.");
+    }
+  };
+
+  const deleteConversation = async (conversation: Conversation) => {
+    if (!window.confirm(`Delete "${conversation.title}"?`)) return;
+    try {
+      const response = await fetch(`/api/conversations/${conversation.id}`, {
+        method: "DELETE"
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setConversations((current) =>
+        current.filter((item) => item.id !== conversation.id)
+      );
+      if (activeId === conversation.id) {
+        setActiveId(null);
+        setMessages([]);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Delete failed.");
+    }
+  };
+
+  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void sendMessage();
+    }
+  };
+
+  const modelReady = model?.status === "ready";
+  const currentConversation = conversations.find((item) => item.id === activeId);
+
+  return (
+    <div className={`app-shell ${sidebarOpen ? "sidebar-visible" : ""}`}>
+      <div className="mobile-scrim" onClick={() => setSidebarOpen(false)} />
+      <aside className="sidebar">
+        <div className="brand-row">
+          <div className="brand-mark">M</div>
+          <div className="brand-copy">
+            <strong>MiniGPT</strong>
+            <span>LOCAL LANGUAGE MODEL</span>
+          </div>
+          <button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close sidebar">×</button>
+        </div>
+
+        <button className="new-chat-button" onClick={createNewChat} disabled={loading}>
+          <span className="plus-icon">+</span>
+          <span>New chat</span>
+          <kbd>⌘ K</kbd>
+        </button>
+
+        <div className="history-heading">
+          <span>YOUR WORKSPACE</span>
+          <span className="history-count">{conversations.length}</span>
+        </div>
+
+        <div className="history-search">
+          <span className="search-icon">⌕</span>
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search conversations"
+            aria-label="Search conversations"
+          />
+        </div>
+
+        <div className="conversation-list">
+          {filteredConversations.length === 0 ? (
+            <div className="no-conversations">
+              {search ? "No matching conversations" : "Your conversations will appear here."}
+            </div>
+          ) : (
+            filteredConversations.map((conversation) => (
+              <div
+                className={`conversation-item ${activeId === conversation.id ? "active" : ""}`}
+                key={conversation.id}
+              >
+                <button
+                  className="conversation-select"
+                  onClick={() => openConversation(conversation.id)}
+                  title={conversation.title}
+                >
+                  <span className="conversation-dot" />
+                  <span>{conversation.title}</span>
+                </button>
+                <div className="conversation-actions">
+                  <button onClick={() => void renameConversation(conversation)} aria-label="Rename conversation" title="Rename">···</button>
+                  <button onClick={() => void deleteConversation(conversation)} aria-label="Delete conversation" title="Delete">×</button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="sidebar-bottom">
+          <div className="local-status">
+            <span className={`status-indicator ${modelReady ? "online" : "offline"}`} />
+            <div>
+              <strong>{modelReady ? "Model loaded" : "Model unavailable"}</strong>
+              <span>{modelReady ? `${formatParameters(model?.parameters)} parameters · ${model?.device}` : "Check checkpoint configuration"}</span>
+            </div>
+          </div>
+          <div className="privacy-note">
+            <span className="lock-symbol">⌑</span>
+            <span>Local inference. No hosted LLM fallback.</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-panel">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar">☰</button>
+            <div className="breadcrumb">
+              <span>MiniGPT</span>
+              <span className="breadcrumb-separator">/</span>
+              <strong>{currentConversation?.title || "New conversation"}</strong>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <div className={`model-pill ${modelReady ? "ready" : "unavailable"}`}>
+              <span className="status-indicator" />
+              {modelReady ? "Local model ready" : "Model unavailable"}
+            </div>
+            <button
+              className={`settings-trigger ${settingsOpen ? "selected" : ""}`}
+              onClick={() => setSettingsOpen((open) => !open)}
+              aria-expanded={settingsOpen}
+            >
+              <span>⚙</span>
+              <span>Generation</span>
+            </button>
+          </div>
+          {settingsOpen && (
+            <div className="settings-popover">
+              <div className="settings-popover-header">
+                <div>
+                  <strong>Generation settings</strong>
+                  <span>Sampling controls for this session</span>
+                </div>
+                <button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings">×</button>
+              </div>
+              <label className="setting-row">
+                <span>Temperature <b>{settings.temperature.toFixed(2)}</b></span>
+                <input type="range" min="0.1" max="1.5" step="0.05" value={settings.temperature} onChange={(event) => setSettings((value) => ({ ...value, temperature: Number(event.target.value) }))} />
+              </label>
+              <label className="setting-row">
+                <span>Top-p <b>{settings.top_p.toFixed(2)}</b></span>
+                <input type="range" min="0.1" max="1" step="0.05" value={settings.top_p} onChange={(event) => setSettings((value) => ({ ...value, top_p: Number(event.target.value) }))} />
+              </label>
+              <label className="setting-row">
+                <span>Top-k <b>{settings.top_k === 0 ? "Off" : settings.top_k}</b></span>
+                <input type="range" min="0" max="100" step="1" value={settings.top_k} onChange={(event) => setSettings((value) => ({ ...value, top_k: Number(event.target.value) }))} />
+              </label>
+              <label className="setting-row">
+                <span>Maximum response tokens <b>{settings.max_new_tokens}</b></span>
+                <input type="range" min="32" max="384" step="16" value={settings.max_new_tokens} onChange={(event) => setSettings((value) => ({ ...value, max_new_tokens: Number(event.target.value) }))} />
+              </label>
+              <button className="reset-settings" onClick={() => setSettings(DEFAULT_SETTINGS)}>Reset defaults</button>
+              {model?.context_length && <p className="settings-footnote">Model context window: {model.context_length} tokens. Responses may be shorter when the prompt uses most of the context.</p>}
+            </div>
+          )}
+        </header>
+
+        <section className="chat-scroll-area">
+          {messages.length === 0 ? (
+            <div className="welcome-state">
+              <div className="welcome-orb"><span>M</span></div>
+              <div className="eyebrow">A SMALL MODEL. YOUR OWN ASSISTANT.</div>
+              <h1>What can I help<br /><em>you think through?</em></h1>
+              <p className="welcome-description">
+                MiniGPT runs on its own locally loaded Transformer checkpoint.
+                It is an experimental small language model, so verify important answers.
+              </p>
+              <div className="suggestion-grid">
+                <button onClick={() => setInput("Explain how attention works in a Transformer, step by step.")}>
+                  <span className="suggestion-icon">⌘</span>
+                  <strong>Explain a concept</strong>
+                  <span>Break down a technical idea</span>
+                </button>
+                <button onClick={() => setInput("Help me reason through a Python bug. Ask for the code if needed.")}>
+                  <span className="suggestion-icon">{"</>"}</span>
+                  <strong>Work through code</strong>
+                  <span>Debug or explain a snippet</span>
+                </button>
+                <button onClick={() => setInput("Rewrite this paragraph to make it clearer and more concise: ")}>
+                  <span className="suggestion-icon">✎</span>
+                  <strong>Rewrite something</strong>
+                  <span>Improve clarity and tone</span>
+                </button>
+                <button onClick={() => setInput("Summarize the following text into its key points: ")}>
+                  <span className="suggestion-icon">≡</span>
+                  <strong>Summarize text</strong>
+                  <span>Extract the main ideas</span>
+                </button>
+              </div>
+              {!modelReady && (
+                <div className="model-warning">
+                  <strong>The model is not ready.</strong>
+                  <span>{model?.error || "The API could not load the local checkpoint and tokenizer."}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="message-list">
+              {messages.map((message) => (
+                <article className={`message-row ${message.role}`} key={message.id}>
+                  <div className={`message-avatar ${message.role}`}>
+                    {message.role === "assistant" ? "M" : "Y"}
+                  </div>
+                  <div className="message-body">
+                    <div className="message-author">
+                      <strong>{message.role === "assistant" ? "MiniGPT" : "You"}</strong>
+                      {message.role === "assistant" && <span className="local-tag">LOCAL MODEL</span>}
+                    </div>
+                    <div className="message-content">
+                      {message.role === "assistant" && !message.content && loading ? (
+                        <div className="typing-indicator"><i /><i /><i /></div>
+                      ) : message.role === "assistant" ? (
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+                      ) : (
+                        <p>{message.content}</p>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </section>
+
+        <div className="composer-wrap">
+          {error && <div className="inline-error"><span>!</span>{error}<button onClick={() => setError("")}>Dismiss</button></div>}
+          <form className="composer" onSubmit={(event) => void sendMessage(event)}>
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={handleComposerKeyDown}
+              placeholder={modelReady ? "Message MiniGPT..." : "The local model is unavailable"}
+              rows={1}
+              disabled={!modelReady || loading}
+              aria-label="Message MiniGPT"
+            />
+            <div className="composer-bottom">
+              <div className="composer-hint">
+                <span>↵</span> to send <span className="hint-divider">·</span> Shift + ↵ for new line
+              </div>
+              {loading ? (
+                <button type="button" className="send-button stop-button" onClick={stopGeneration}>
+                  <span>■</span> Stop
+                </button>
+              ) : (
+                <button type="submit" className="send-button" disabled={!input.trim() || !modelReady}>
+                  <span>↑</span> Send
+                </button>
+              )}
+            </div>
+          </form>
+          <div className="composer-disclaimer">
+            MiniGPT can make mistakes. Its knowledge and reasoning are limited by its training data and model size.
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
