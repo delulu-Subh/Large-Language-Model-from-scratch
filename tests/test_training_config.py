@@ -319,3 +319,12 @@ def test_validation_checkpoint_repeats_same_rng_draws_before_next_train_batch(
 
     assert repeated_validation == expected_validation_batches
     assert resumed_next_batch == expected_next_train_batch
+
+def test_default_config_passes_finite_value_validation():
+    from config import Config
+
+    config = Config()
+    config.validate()
+
+    assert config.model.vocab_size == 2000
+    assert config.train.max_iters > 0
