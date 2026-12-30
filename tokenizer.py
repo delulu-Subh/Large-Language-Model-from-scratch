@@ -28,6 +28,7 @@ Usage:
     tok2 = BPETokenizer.load("my_tokenizer.json")
 """
 
+from array import array
 import heapq
 import json
 import re
@@ -97,16 +98,18 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def train(self, text: str, vocab_size: int, verbose: bool = False) -> None:
-        """Learn byte-level BPE merges with incremental adjacent-pair counts.
+        """Learn byte-level BPE merges with compact incremental pair indexes.
 
         The merge decisions and tie-breaking match the original full-rescan
-        implementation. Instead of rebuilding every pair count after every
-        merge, this implementation maintains linked token positions and only
-        updates the pairs adjacent to a merged token.
+        implementation. Position lists are represented by linked arrays rather
+        than Python sets, reducing temporary memory while updating only pairs
+        adjacent to each merge.
         """
         assert vocab_size > 256, "vocab_size must be greater than 256 (the 256 base bytes)"
 
-        token_ids = list(text.encode("utf-8"))
+        # C arrays keep token IDs and linked positions compact for large
+        # tokenizer samples. The vocabulary is limited to uint16 in pretraining.
+        token_ids = array("I", (value for value in text.encode("utf-8")))
         length = len(token_ids)
         self.vocab_size = vocab_size
         self.vocab = {index: bytes([index]) for index in range(256)}
@@ -123,39 +126,73 @@ class BPETokenizer:
             print(f"Training complete. Vocabulary size: {len(self.vocab)}")
             return
 
-        previous = [index - 1 for index in range(length)]
-        following = [index + 1 for index in range(length)]
+        previous = array("i", (index - 1 for index in range(length)))
+        following = array("i", (index + 1 for index in range(length)))
         following[-1] = -1
         alive = bytearray(b"\x01") * length
 
-        pair_positions: dict[tuple[int, int], set[int]] = {}
+        # Each token position can be the left endpoint of at most one current
+        # pair. Intrusive prev/next arrays store that position in its pair list.
+        pair_previous = array("i", [-1]) * length
+        pair_following = array("i", [-1]) * length
+        pair_heads: dict[tuple[int, int], int] = {}
+        pair_counts: dict[tuple[int, int], int] = {}
+
         for index in range(length - 1):
             pair = (token_ids[index], token_ids[index + 1])
-            pair_positions.setdefault(pair, set()).add(index)
+            head = pair_heads.get(pair, -1)
+            pair_previous[index] = -1
+            pair_following[index] = head
+            if head >= 0:
+                pair_previous[head] = index
+            pair_heads[pair] = index
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
 
         # Priority is highest frequency, then lexicographically highest pair,
         # matching max(counts, key=lambda p: (counts[p], p)).
         candidates: list[tuple[int, int, int, int, int]] = [
-            (-len(positions), -pair[0], -pair[1], pair[0], pair[1])
-            for pair, positions in pair_positions.items()
+            (-count, -pair[0], -pair[1], pair[0], pair[1])
+            for pair, count in pair_counts.items()
         ]
         heapq.heapify(candidates)
 
-        def remove_pair(left: int, right: int, changed: set[tuple[int, int]]) -> None:
+        def remove_pair(
+            left: int, right: int, changed: set[tuple[int, int]]
+        ) -> None:
             pair = (token_ids[left], token_ids[right])
-            positions = pair_positions.get(pair)
-            if positions is not None and left in positions:
-                positions.remove(left)
-                changed.add(pair)
-                if not positions:
-                    del pair_positions[pair]
+            before = pair_previous[left]
+            after = pair_following[left]
 
-        def add_pair(left: int, right: int, changed: set[tuple[int, int]]) -> None:
+            if before >= 0:
+                pair_following[before] = after
+            else:
+                pair_heads[pair] = after
+            if after >= 0:
+                pair_previous[after] = before
+
+            count = pair_counts[pair] - 1
+            if count == 0:
+                del pair_counts[pair]
+                del pair_heads[pair]
+            else:
+                pair_counts[pair] = count
+
+            pair_previous[left] = -1
+            pair_following[left] = -1
+            changed.add(pair)
+
+        def add_pair(
+            left: int, right: int, changed: set[tuple[int, int]]
+        ) -> None:
             pair = (token_ids[left], token_ids[right])
-            positions = pair_positions.setdefault(pair, set())
-            if left not in positions:
-                positions.add(left)
-                changed.add(pair)
+            head = pair_heads.get(pair, -1)
+            pair_previous[left] = -1
+            pair_following[left] = head
+            if head >= 0:
+                pair_previous[head] = left
+            pair_heads[pair] = left
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+            changed.add(pair)
 
         for merge_index in range(vocab_size - 256):
             best_pair = None
@@ -163,8 +200,7 @@ class BPETokenizer:
 
             while candidates:
                 neg_count, _neg_a, _neg_b, a, b = heapq.heappop(candidates)
-                positions = pair_positions.get((a, b))
-                if positions and len(positions) == -neg_count:
+                if pair_counts.get((a, b), 0) == -neg_count:
                     best_pair = (a, b)
                     best_count = -neg_count
                     break
@@ -179,12 +215,14 @@ class BPETokenizer:
             self.merges[best_pair] = new_id
             self.vocab[new_id] = self.vocab[a] + self.vocab[b]
 
-            # Snapshot positions in left-to-right order. Overlapping matches
-            # are validated against the current linked list, preserving the
-            # original greedy non-overlapping merge behaviour.
-            merge_positions = sorted(pair_positions.get(best_pair, set()))
-            changed_pairs: set[tuple[int, int]] = set()
+            merge_positions: list[int] = []
+            position = pair_heads.get(best_pair, -1)
+            while position >= 0:
+                merge_positions.append(position)
+                position = pair_following[position]
+            merge_positions.sort()
 
+            changed_pairs: set[tuple[int, int]] = set()
             for left in merge_positions:
                 if not alive[left]:
                     continue
@@ -216,19 +254,19 @@ class BPETokenizer:
 
             # Push one fresh heap entry for each pair whose count changed.
             for pair in changed_pairs:
-                positions = pair_positions.get(pair)
-                if positions:
+                count = pair_counts.get(pair, 0)
+                if count:
                     heapq.heappush(
                         candidates,
-                        (-len(positions), -pair[0], -pair[1], pair[0], pair[1]),
+                        (-count, -pair[0], -pair[1], pair[0], pair[1]),
                     )
 
             # Bound stale heap growth. Rebuilding is occasional and costs
             # O(number of distinct current pairs), not O(corpus length).
-            if len(candidates) > max(10_000, 4 * len(pair_positions)):
+            if len(candidates) > max(10_000, 4 * len(pair_counts)):
                 candidates = [
-                    (-len(positions), -pair[0], -pair[1], pair[0], pair[1])
-                    for pair, positions in pair_positions.items()
+                    (-count, -pair[0], -pair[1], pair[0], pair[1])
+                    for pair, count in pair_counts.items()
                 ]
                 heapq.heapify(candidates)
 
