@@ -101,6 +101,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [settings, setSettings] = useState<GenerationSettings>(() => {
     try {
       const saved = localStorage.getItem("minigpt-generation-settings");
@@ -222,6 +223,20 @@ export default function App() {
     );
   };
 
+
+  const beginEdit = (message: Message) => {
+    if (loading || message.role !== "user") return;
+    setEditingMessageId(message.id);
+    setInput(message.content);
+    setError("");
+    textareaRef.current?.focus();
+  };
+
+  const cancelEdit = () => {
+    setEditingMessageId(null);
+    setInput("");
+  };
+
   const copyMessage = async (message: Message) => {
     try {
       await navigator.clipboard.writeText(message.content);
@@ -242,8 +257,12 @@ export default function App() {
     setLoading(true);
 
     let conversationId = activeId;
+    const editId = editingMessageId;
+    const assistantId = newId();
+    setEditingMessageId(null);
+
     try {
-      if (!conversationId) {
+      if (!conversationId && !editId) {
         const created = await fetch("/api/conversations", { method: "POST" });
         if (!created.ok) throw new Error(await readError(created));
         const conversation: Conversation = await created.json();
@@ -252,26 +271,39 @@ export default function App() {
         setActiveId(conversationId);
         setConversations((current) => [conversation, ...current]);
       }
+      if (!conversationId) {
+        throw new Error("Select the conversation containing the message you want to edit.");
+      }
 
-      const userMessage: Message = {
-        id: newId(),
-        role: "user",
-        content
-      };
-      const assistantId = newId();
       const assistantMessage: Message = {
         id: assistantId,
         role: "assistant",
         content: ""
       };
-      setMessages((current) => [...current, userMessage, assistantMessage]);
+      if (editId) {
+        setMessages((current) => {
+          const index = current.findIndex((message) => message.id === editId);
+          if (index < 0) return current;
+          const edited = { ...current[index], content };
+          return [...current.slice(0, index), edited, assistantMessage];
+        });
+      } else {
+        const userMessage: Message = {
+          id: newId(),
+          role: "user",
+          content
+        };
+        setMessages((current) => [...current, userMessage, assistantMessage]);
+      }
 
       const controller = new AbortController();
       abortRef.current = controller;
       const response = await fetch(
-        `/api/conversations/${conversationId}/messages`,
+        editId
+          ? `/api/conversations/${conversationId}/messages/${editId}`
+          : `/api/conversations/${conversationId}/messages`,
         {
-          method: "POST",
+          method: editId ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ content, ...settings }),
           signal: controller.signal
@@ -352,6 +384,97 @@ export default function App() {
         } catch {
           // Preserve the in-memory transcript if history refresh is unavailable.
         }
+      }
+      textareaRef.current?.focus();
+    }
+  };
+
+  const regenerateResponse = async () => {
+    if (!activeId || loading || messages[messages.length - 1]?.role !== "assistant") {
+      return;
+    }
+    setError("");
+    setLoading(true);
+    setEditingMessageId(null);
+    const conversationId = activeId;
+    const assistantId = newId();
+    setMessages((current) => [
+      ...current.slice(0, -1),
+      { id: assistantId, role: "assistant", content: "" }
+    ]);
+
+    try {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const response = await fetch(
+        `/api/conversations/${conversationId}/regenerate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(settings),
+          signal: controller.signal
+        }
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      if (!response.body) throw new Error("Streaming is not available in this browser.");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let assistantText = "";
+      let streamError = "";
+
+      const handleFrame = (frame: string) => {
+        const parsed = parseSseFrame(frame);
+        if (!parsed) return;
+        if (parsed.event === "token") {
+          assistantText += String(parsed.data.text || "");
+          updateAssistantMessage(assistantId, assistantText);
+        } else if (parsed.event === "done") {
+          const saved = parsed.data.message;
+          if (saved?.content) assistantText = saved.content;
+          updateAssistantMessage(assistantId, assistantText);
+        } else if (parsed.event === "error") {
+          streamError = parsed.data.message || "Generation failed.";
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, "\n");
+        let separator = buffer.indexOf("\n\n");
+        while (separator >= 0) {
+          const frame = buffer.slice(0, separator);
+          buffer = buffer.slice(separator + 2);
+          handleFrame(frame);
+          separator = buffer.indexOf("\n\n");
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) handleFrame(buffer);
+      if (streamError) {
+        updateAssistantMessage(assistantId, assistantText || streamError);
+        setError(streamError);
+      }
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === "AbortError") {
+        setError("Generation stopped.");
+      } else {
+        setError(reason instanceof Error ? reason.message : "Regeneration failed.");
+      }
+    } finally {
+      abortRef.current = null;
+      setLoading(false);
+      void loadConversations();
+      try {
+        const historyResponse = await fetch(
+          `/api/conversations/${conversationId}/messages`
+        );
+        if (historyResponse.ok) setMessages(await historyResponse.json());
+      } catch {
+        // Keep the locally rendered result if refreshing history fails.
       }
       textareaRef.current?.focus();
     }
@@ -592,6 +715,27 @@ export default function App() {
                     <div className="message-author">
                       <strong>{message.role === "assistant" ? "MiniGPT" : "You"}</strong>
                       {message.role === "assistant" && <span className="local-tag">LOCAL MODEL</span>}
+                      {message.role === "user" && activeId && !loading && (
+                        <button
+                          className="message-action"
+                          onClick={() => beginEdit(message)}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {message.role === "assistant"
+                        && activeId
+                        && !loading
+                        && messages[messages.length - 1]?.id === message.id && (
+                          <button
+                            className="message-action"
+                            onClick={() => void regenerateResponse()}
+                            type="button"
+                          >
+                            Regenerate
+                          </button>
+                      )}
                       <button
                         className="message-copy"
                         onClick={() => void copyMessage(message)}
@@ -624,6 +768,12 @@ export default function App() {
         </section>
 
         <div className="composer-wrap">
+          {editingMessageId && (
+            <div className="editing-notice">
+              <span>Editing a previous message. Later turns will be removed.</span>
+              <button type="button" onClick={cancelEdit}>Cancel</button>
+            </div>
+          )}
           {error && <div className="inline-error"><span>!</span>{error}<button onClick={() => setError("")}>Dismiss</button></div>}
           <form className="composer" onSubmit={(event) => void sendMessage(event)}>
             <textarea
@@ -646,7 +796,7 @@ export default function App() {
                 </button>
               ) : (
                 <button type="submit" className="send-button" disabled={!input.trim() || !modelReady}>
-                  <span>↑</span> Send
+                  <span>↑</span> {editingMessageId ? "Save & resend" : "Send"}
                 </button>
               )}
             </div>
