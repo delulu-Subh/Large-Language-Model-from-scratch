@@ -34,3 +34,13 @@ def test_docker_build_context_excludes_generated_checkpoints_but_keeps_base_mode
 
     assert "*.pt" in dockerignore
     assert "!checkpoint_50mb.pt" in dockerignore
+
+
+
+def test_local_database_artifacts_are_ignored_by_git_and_docker():
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+    for pattern in ("*.sqlite3*", "*.sqlite*", "*.db"):
+        assert pattern in gitignore
+        assert pattern in dockerignore

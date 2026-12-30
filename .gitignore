@@ -13,6 +13,9 @@ artifacts/
 train_log.txt
 
 # Local MiniGPT application files
+*.sqlite3*
+*.sqlite*
+*.db
 instance/*.sqlite3
 instance/*.sqlite3-shm
 instance/*.sqlite3-wal
