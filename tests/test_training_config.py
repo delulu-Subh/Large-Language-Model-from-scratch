@@ -173,7 +173,6 @@ def test_config_rejects_invalid_optimizer_and_generation_settings():
     parser = build_arg_parser()
     invalid_cases = [
         (["--weight_decay", "-0.1"], "weight_decay"),
-        (["--grad_clip", "0"], "grad_clip"),
         (["--beta1", "1.0"], "beta1 and beta2"),
         (["--beta2", "-0.01"], "beta1 and beta2"),
         (["--top_k", "-1"], "top_k"),
@@ -337,6 +336,9 @@ def test_config_allows_documented_disabled_clipping_and_greedy_generation():
     config.train.grad_clip = 0.0
     config.generate.temperature = 0.0
     config.validate()
+
+    parsed = get_config(build_arg_parser().parse_args(["--grad_clip", "0"]))
+    assert parsed.train.grad_clip == 0.0
 
 
 def test_config_rejects_negative_clipping_and_negative_temperature():
