@@ -230,6 +230,21 @@ def validate_training_args(args: argparse.Namespace) -> None:
     if args.device == "mps" and not torch.backends.mps.is_available():
         raise ValueError("MPS was requested but is not available")
 
+    output_path = Path(args.output).expanduser().resolve()
+    if output_path.exists() and output_path.is_dir():
+        raise ValueError("output must be a file path, not an existing directory")
+    protected_inputs = {
+        "checkpoint": args.checkpoint,
+        "tokenizer": args.tokenizer,
+        "dataset": args.dataset,
+    }
+    for input_name, input_value in protected_inputs.items():
+        input_path = Path(input_value).expanduser().resolve()
+        if output_path == input_path:
+            raise ValueError(
+                f"output path must be different from the {input_name} path"
+            )
+
 
 def train(args: argparse.Namespace) -> None:
     validate_training_args(args)
