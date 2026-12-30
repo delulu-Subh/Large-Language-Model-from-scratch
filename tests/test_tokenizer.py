@@ -208,10 +208,10 @@ def test_tokenizer_load_rejects_merge_vocab_byte_mismatch(tmp_path):
 
 
 
-@pytest.mark.parametrize("vocab_size", [True, 0, 256, -1, 300.5])
+@pytest.mark.parametrize("vocab_size", [True, 0, 256, -1, 300.5, 65_537])
 def test_tokenizer_train_rejects_invalid_vocabulary_sizes(vocab_size):
     tokenizer = BPETokenizer()
-    with pytest.raises(ValueError, match="integer greater than 256"):
+    with pytest.raises(ValueError, match="between 257 and 65,536"):
         tokenizer.train("sample text", vocab_size=vocab_size)
 
 
@@ -226,4 +226,19 @@ def test_tokenizer_load_rejects_merge_references_to_unknown_ids(tmp_path):
     path.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(ValueError, match="references a token"):
+        BPETokenizer.load(str(path))
+
+
+
+def test_tokenizer_load_rejects_vocabularies_that_exceed_uint16_capacity(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("A compact tokenizer validation sample. " * 20, vocab_size=300)
+    path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(path))
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["vocab_size"] = 65_537
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="between 256 and 65,536"):
         BPETokenizer.load(str(path))

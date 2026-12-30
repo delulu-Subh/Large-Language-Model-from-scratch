@@ -111,9 +111,12 @@ class BPETokenizer:
         if (
             isinstance(vocab_size, bool)
             or not isinstance(vocab_size, Integral)
-            or vocab_size <= 256
+            or not 256 < vocab_size <= 65_536
         ):
-            raise ValueError("vocab_size must be an integer greater than 256")
+            raise ValueError(
+                "vocab_size must be an integer between 257 and 65,536 "
+                "for uint16 token storage"
+            )
         vocab_size = int(vocab_size)
 
         # C arrays keep token IDs and linked positions compact for large
@@ -452,8 +455,11 @@ class BPETokenizer:
         vocab_size = data.get("vocab_size")
         raw_merges = data.get("merges")
         raw_vocab = data.get("vocab")
-        if type(vocab_size) is not int or vocab_size < 256:
-            raise ValueError("Tokenizer vocab_size must be an integer of at least 256")
+        if type(vocab_size) is not int or not 256 <= vocab_size <= 65_536:
+            raise ValueError(
+                "Tokenizer vocab_size must be an integer between 256 and "
+                "65,536 for uint16 token storage"
+            )
         if not isinstance(raw_merges, list) or not isinstance(raw_vocab, list):
             raise ValueError("Tokenizer file must contain merges and vocab arrays")
         if len(raw_merges) != vocab_size - 256:
