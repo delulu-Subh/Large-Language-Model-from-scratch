@@ -44,3 +44,11 @@ def test_local_database_artifacts_are_ignored_by_git_and_docker():
     for pattern in ("*.sqlite3*", "*.sqlite*", "*.db"):
         assert pattern in gitignore
         assert pattern in dockerignore
+
+
+
+def test_git_ignores_generated_checkpoints_but_keeps_base_model():
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+    assert "*.pt" in gitignore
+    assert "!checkpoint_50mb.pt" in gitignore
