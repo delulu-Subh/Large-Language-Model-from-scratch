@@ -558,9 +558,10 @@ def restore_rng_state(state: dict | None) -> bool:
         torch.set_rng_state(cpu_state.cpu())
 
     cuda_states = state.get("torch_cuda")
+    cuda_available = torch.cuda.is_available()
     if isinstance(cuda_states, list) and cuda_states:
         if (
-            torch.cuda.is_available()
+            cuda_available
             and len(cuda_states) == torch.cuda.device_count()
             and all(isinstance(item, torch.Tensor) for item in cuda_states)
         ):
@@ -573,19 +574,33 @@ def restore_rng_state(state: dict | None) -> bool:
                 RuntimeWarning,
                 stacklevel=2,
             )
+    elif cuda_available:
+        warnings.warn(
+            "Checkpoint has no CUDA RNG state for the available CUDA device. "
+            "Resume will not be bit-for-bit reproducible.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     mps_state = state.get("torch_mps")
     mps_backend = _available_mps_rng_backend()
-    if isinstance(mps_state, torch.Tensor):
-        if mps_backend is not None:
+    if mps_backend is not None:
+        if isinstance(mps_state, torch.Tensor):
             mps_backend.set_rng_state(mps_state.cpu())
         else:
             warnings.warn(
-                "Saved MPS RNG state could not be restored because MPS is "
-                "unavailable. Resume will not be bit-for-bit reproducible.",
+                "Checkpoint has no MPS RNG state for the available MPS device. "
+                "Resume will not be bit-for-bit reproducible.",
                 RuntimeWarning,
                 stacklevel=2,
             )
+    elif isinstance(mps_state, torch.Tensor):
+        warnings.warn(
+            "Saved MPS RNG state could not be restored because MPS is "
+            "unavailable. Resume will not be bit-for-bit reproducible.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     return True
 

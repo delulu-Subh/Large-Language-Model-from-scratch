@@ -373,6 +373,77 @@ def test_restore_rng_state_warns_when_saved_mps_state_cannot_be_restored(
         assert train.restore_rng_state(state) is True
 
 
+def test_restore_rng_state_warns_when_checkpoint_has_no_cuda_state(
+    monkeypatch,
+):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(
+        torch.cuda,
+        "set_rng_state_all",
+        lambda _states: pytest.fail("No CUDA state should be restored"),
+    )
+    state = {
+        "numpy": {
+            "bit_generator": "MT19937",
+            "keys": np.random.get_state()[1].astype(np.uint32).tolist(),
+            "position": int(np.random.get_state()[2]),
+            "has_gauss": int(np.random.get_state()[3]),
+            "cached_gaussian": float(np.random.get_state()[4]),
+        },
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": [],
+        "torch_mps": None,
+    }
+    with pytest.warns(RuntimeWarning, match="Checkpoint has no CUDA RNG state"):
+        assert train.restore_rng_state(state) is True
+
+
+def test_restore_rng_state_warns_when_checkpoint_has_no_mps_state(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        torch,
+        "mps",
+        SimpleNamespace(
+            get_rng_state=lambda: torch.tensor([1], dtype=torch.uint8),
+            set_rng_state=lambda _state: pytest.fail(
+                "No MPS state should be restored"
+            ),
+        ),
+        raising=False,
+    )
+    backend_settings = getattr(torch.backends, "mps", None)
+    if backend_settings is None:
+        monkeypatch.setattr(
+            torch.backends,
+            "mps",
+            SimpleNamespace(is_available=lambda: True),
+            raising=False,
+        )
+    else:
+        monkeypatch.setattr(backend_settings, "is_available", lambda: True)
+
+    state = {
+        "numpy": {
+            "bit_generator": "MT19937",
+            "keys": np.random.get_state()[1].astype(np.uint32).tolist(),
+            "position": int(np.random.get_state()[2]),
+            "has_gauss": int(np.random.get_state()[3]),
+            "cached_gaussian": float(np.random.get_state()[4]),
+        },
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": [],
+        "torch_mps": None,
+    }
+    # Keep the test independent of whether the host also has CUDA.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.warns(RuntimeWarning, match="Checkpoint has no MPS RNG state"):
+        assert train.restore_rng_state(state) is True
+
+
 def test_restore_rng_state_warns_when_cuda_device_count_differs(monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
