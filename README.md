@@ -1,98 +1,108 @@
-# MiniGPT — language model from scratch
+# MiniGPT — locally trained conversational language model
 
-MiniGPT is a small, locally executed GPT-style language model built in this
-repository. Its weights, tokenizer, training code, and inference runtime are
-owned by this project. The chat runtime does not call OpenAI, Gemini, or another
-hosted language model.
+MiniGPT is a small GPT-style conversational assistant built around the
+Transformer, tokenizer, training code, checkpoints, and inference runtime in
+this repository. The web interface is a client of the local FastAPI service;
+it does not call OpenAI, Gemini, Ollama, or another hosted LLM to generate
+answers.
 
-**Capability boundary:** the current checkpoint is a small next-token model,
-not a general-purpose assistant. A ChatGPT-style interface does not make its
-answers ChatGPT-equivalent. Instruction following depends on the quality,
-quantity, and coverage of supervised fine-tuning data and must be measured.
+**Capability boundary:** the tracked checkpoint is a small next-token model,
+not a ChatGPT-equivalent instruction-tuned assistant. A ChatGPT-style interface
+does not grant a small model broad knowledge or reliable reasoning. No model
+can be guaranteed to solve every possible question. MiniGPT's quality must be
+measured on held-out tasks and will depend on its training data, architecture,
+and compute budget.
 
-## Current capabilities
+## Implemented components
 
-- GPT-style decoder-only Transformer implemented in model.py.
-- Custom byte-level BPE tokenizer in tokenizer.py.
-- Existing corpus pretraining pipeline in train.py.
-- Conversation serialization and assistant-only SFT in chat_format.py and sft.py.
-- Local multi-turn command-line chat in chat.py.
-- Top-k/top-p sampling and end-of-assistant-turn stopping.
-- Backwards-compatible loading of this project's legacy GPTConfig checkpoint.
+- Custom decoder-only GPT Transformer and byte-level BPE tokenizer.
+- Incremental BPE training and heap-based BPE encoding that preserve the
+  repository's merge ordering.
+- Chunked pretraining tokenization, disk-backed token arrays, cache manifests,
+  and reusable memory maps.
+- Structured system/user/assistant conversation format.
+- Assistant-only SFT with non-assistant labels masked, conversation-level
+  train/validation split, overlapping context windows, deterministic
+  token-weighted validation, and best-checkpoint saving.
+- Restricted, backwards-compatible loading for the project's checkpoint
+  format; new checkpoints store model configuration as a plain dictionary.
+- Local multi-turn inference with top-k/top-p sampling, history truncation,
+  end-of-turn stopping, and UTF-8-safe streaming.
+- FastAPI service, SQLite conversation persistence, and Server-Sent Events.
+- React + TypeScript chat interface with history search, rename/delete,
+  Markdown and code highlighting, copy, edit/resend, regenerate, stop, and
+  generation settings.
+- Checkpoint/hardware inspection and a reference-based assistant evaluation
+  harness.
 
-The role delimiters are text sequences encoded by the existing BPE tokenizer.
-This keeps the current checkpoint shape and tokenizer intact. They are not
-reserved tokenizer IDs yet; SFT must teach the model their meaning.
+The chat delimiters are text sequences encoded using the existing BPE
+vocabulary. They are not dedicated special-token IDs. The current checkpoint
+shape and tokenizer are preserved, and SFT must teach the model the meaning of
+the delimiters.
 
-## Environment
+## Requirements
 
-Python 3.10+ is recommended. Install the existing dependencies:
+Python 3.10+ is recommended. Install the Python dependencies:
 
     python -m pip install -r requirements.txt
 
-Use the checkpoint and tokenizer that were trained together. The repository's
-current tracked pair is checkpoint_50mb.pt and tokenizer.json.
+The frontend requires Node.js 20 or newer.
 
-## Run local chat
+The tracked checkpoint and tokenizer are checkpoint_50mb.pt and
+tokenizer.json. Their vocabulary size must match. Use the tokenizer that was
+trained with the selected checkpoint; a matching vocabulary size alone does
+not establish that two artifacts came from the same training run.
+
+## Inspect the model and hardware
+
+Run this before changing model size or training settings:
+
+    python inspect_checkpoint.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json
+
+The report includes parameter count, architecture, context length, tokenizer
+vocabulary compatibility, checkpoint metadata, PyTorch version, and available
+hardware. It loads the checkpoint on CPU and does not start training.
+
+## Run local command-line chat
 
     python chat.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json
 
-Commands inside the REPL:
+Commands:
 
-- /reset clears the current conversation context.
+- /reset clears the current conversation.
 - /exit closes the session.
 
-The current checkpoint may produce incoherent text because the pretraining
-pipeline alone does not teach instruction following. Fine-tune it before
-judging the conversational product.
+The existing pretraining checkpoint may generate incoherent or non-instructional
+text. It must be instruction-fine-tuned before evaluating conversational
+usefulness.
 
-## Prepare instruction data
+## Prepare instruction data and run SFT
 
-See data/sft/README.md. Each JSONL row represents one conversation with
-system, user, and assistant messages.
+See data/sft/README.md. Each JSONL row contains one conversation with system,
+user, and assistant messages. Use high-quality, diverse, properly licensed
+data and preserve its provenance.
 
-## Run assistant-only supervised fine-tuning
+Run a short smoke test first, then scale training:
 
     python sft.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json --dataset data/sft/train.jsonl --output artifacts/minigpt-sft.pt --steps 1000
 
-The trainer creates a deterministic conversation-level train/validation split,
-computes loss only on assistant output tokens, clips gradients, reports
-validation loss, and saves the best validation checkpoint. Start with a small
-curated dataset and short run to validate the pipeline before scaling up.
+The SFT pipeline masks system and user tokens from the loss. The model is
+trained on assistant content and the assistant end-of-turn marker.
 
-## Tests
+## Evaluate instruction following
 
-    python -m pytest -q
+Create a held-out evaluation set as described in
+data/evaluation/README.md, then run:
 
-## Current limitations
+    python evaluate_assistant.py --checkpoint artifacts/minigpt-sft.pt --tokenizer tokenizer.json --dataset data/evaluation/test.jsonl --output artifacts/evaluation-report.json
 
-- No web search, RAG, tools, vision, audio, or external LLM fallback.
-- No web frontend or account system yet; the current chat entry point is a
-  local CLI.
-- The existing context window and tokenizer constrain prompt length.
-- A small model cannot reliably answer every possible question. It can
-  hallucinate, lack current knowledge, and fail on complex reasoning.
-- Useful quality requires substantial, diverse, properly licensed training
-  data, hardware-appropriate experiments, held-out instruction benchmarks,
-  and error analysis. Do not present low validation loss alone as proof of
-  general assistant quality.
-
-## Development sequence
-
-1. Stabilize SFT and checkpoint compatibility.
-2. Build a deterministic evaluation suite for helpfulness, factuality,
-   instruction following, coding, refusal behavior, and multi-turn consistency.
-3. Improve training data, tokenizer, context handling, and model capacity based
-   on measured results.
-4. Add a FastAPI service and a React/TypeScript chat frontend around this local
-   inference engine.
-5. Add deployment, monitoring, safety controls, and reproducible release
-   artifacts.
-
+The report includes overall and category-level exact match, token F1, and
+ROUGE-L F1, plus individual model outputs. These reference-overlap metrics are
+diagnostics, not a substitute for factuality checks or human evaluation.
 
 ## Run the local web application
 
-Install the Python dependencies from the repository root, then start the API:
+Start the API from the repository root:
 
     python -m pip install -r requirements.txt
     uvicorn api.main:app --host 127.0.0.1 --port 8000
@@ -103,12 +113,12 @@ In a second terminal:
     npm install
     npm run dev
 
-Open http://127.0.0.1:5173. The Vite development server proxies /api requests
-to the local FastAPI service. The API loads checkpoint_50mb.pt and tokenizer.json
-by default. Override these paths with MINIGPT_CHECKPOINT and MINIGPT_TOKENIZER,
-or set MINIGPT_DEVICE to cpu, cuda, or mps.
+Open http://127.0.0.1:5173. Vite proxies /api requests to FastAPI. The API
+loads checkpoint_50mb.pt and tokenizer.json by default. Override them
+with MINIGPT_CHECKPOINT and MINIGPT_TOKENIZER, or choose the execution
+device with MINIGPT_DEVICE=cpu|cuda|mps.
 
-To serve a production frontend build from FastAPI:
+For a production frontend bundle served by FastAPI:
 
     cd frontend
     npm install
@@ -116,10 +126,34 @@ To serve a production frontend build from FastAPI:
     cd ..
     uvicorn api.main:app --host 127.0.0.1 --port 8000
 
-The API persists conversation history in instance/minigpt.sqlite3 by default.
-Override this with MINIGPT_DB_PATH. This first web release is intended for local,
-single-user use only; it has no account or authentication layer. Keep the server
-bound to 127.0.0.1 and do not expose it to an untrusted network.
+Conversation data is stored in instance/minigpt.sqlite3 by default.
+Override this with MINIGPT_DB_PATH.
 
-The frontend loads only the local API and uses system fonts. No external
-language-model provider or remote inference service is configured.
+This initial web application is for local, single-user use only. It does not
+implement authentication or multi-user isolation. Keep the API bound to
+127.0.0.1; do not expose it to an untrusted network.
+
+## Automated tests
+
+Run the Python suite:
+
+    python -m pytest -q
+
+The GitHub Actions workflow checks Python 3.11 and 3.12 on Linux, Python 3.12
+on Windows, and the frontend TypeScript/Vite production build.
+
+## Current limitations and next milestones
+
+- No web search, RAG, file/document chat, tools, vision, audio, or external LLM
+  fallback.
+- No authentication or multi-user SaaS support.
+- The current context length and tokenizer constrain prompt and response size.
+- The existing checkpoint has not been shown to be a capable general assistant.
+- Reference metrics do not establish factual accuracy, complex reasoning, or
+  safe behavior.
+- Large-scale pretraining, high-quality instruction data, safety evaluation,
+  performance profiling, and deployment hardening remain future work.
+
+The engineering sequence is: validate the current checkpoint; curate licensed
+pretraining and SFT data; train and benchmark; improve the tokenizer/model
+based on measured bottlenecks; then harden and deploy the local application.
