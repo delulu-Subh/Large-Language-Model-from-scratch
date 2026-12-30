@@ -72,6 +72,55 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
+function loadGenerationSettings(): GenerationSettings {
+  try {
+    const stored = localStorage.getItem("minigpt-generation-settings");
+    if (!stored) return DEFAULT_SETTINGS;
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return DEFAULT_SETTINGS;
+    }
+
+    const value = parsed as Partial<GenerationSettings>;
+    const finiteNumber = (item: unknown): item is number =>
+      typeof item === "number" && Number.isFinite(item);
+
+    return {
+      system_prompt:
+        typeof value.system_prompt === "string"
+          ? value.system_prompt.slice(0, 4000)
+          : DEFAULT_SETTINGS.system_prompt,
+      temperature:
+        finiteNumber(value.temperature)
+        && value.temperature > 0
+        && value.temperature <= 2
+          ? value.temperature
+          : DEFAULT_SETTINGS.temperature,
+      top_k:
+        Number.isInteger(value.top_k)
+        && (value.top_k as number) >= 0
+        && (value.top_k as number) <= 10000
+          ? value.top_k as number
+          : DEFAULT_SETTINGS.top_k,
+      top_p:
+        finiteNumber(value.top_p)
+        && value.top_p > 0
+        && value.top_p <= 1
+          ? value.top_p
+          : DEFAULT_SETTINGS.top_p,
+      max_new_tokens:
+        Number.isInteger(value.max_new_tokens)
+        && (value.max_new_tokens as number) >= 1
+        && (value.max_new_tokens as number) <= 4096
+          ? value.max_new_tokens as number
+          : DEFAULT_SETTINGS.max_new_tokens
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+
 function formatParameters(value?: number): string {
   if (!value) return "—";
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
@@ -108,14 +157,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [settings, setSettings] = useState<GenerationSettings>(() => {
-    try {
-      const saved = localStorage.getItem("minigpt-generation-settings");
-      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
-    } catch {
-      return DEFAULT_SETTINGS;
-    }
-  });
+  const [settings, setSettings] = useState<GenerationSettings>(loadGenerationSettings);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
