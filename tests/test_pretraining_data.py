@@ -52,6 +52,8 @@ def test_prepare_data_streams_tokens_and_writes_manifest(
     assert val_bin.stat().st_size == report["val_tokens"] * 2
     assert report["signature"]["source_size_bytes"] == source.stat().st_size
     assert report["signature"]["source_sha256"] == train._sha256_file(str(source))
+    assert report["train_sha256"] == train._sha256_file(str(train_bin))
+    assert report["val_sha256"] == train._sha256_file(str(val_bin))
 
     from tokenizer import BPETokenizer
     tokenizer = BPETokenizer.load(str(tokenizer))
@@ -248,3 +250,26 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
         torch.set_rng_state(torch_rng_state)
         if cuda_rng_states is not None:
             torch.cuda.set_rng_state_all(cuda_rng_states)
+
+
+
+def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
+    _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    train.prepare_data()
+    before = json.loads(manifest.read_text(encoding="utf-8"))
+    original_train_bytes = train_bin.read_bytes()
+
+    corrupted = bytearray(original_train_bytes)
+    corrupted[len(corrupted) // 2] ^= 0x01
+    train_bin.write_bytes(corrupted)
+    assert train_bin.stat().st_size == len(original_train_bytes)
+    assert train._sha256_file(str(train_bin)) != before["train_sha256"]
+
+    train.prepare_data()
+
+    after = json.loads(manifest.read_text(encoding="utf-8"))
+    assert train_bin.read_bytes() == original_train_bytes
+    assert after["train_sha256"] == train._sha256_file(str(train_bin))
+    assert after["val_sha256"] == train._sha256_file(str(val_bin))

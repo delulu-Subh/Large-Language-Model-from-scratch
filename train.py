@@ -100,7 +100,7 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
     source = os.stat(DATA_FILE)
     tokenizer_stat = os.stat(tokenizer_path)
     return {
-        "format_version": 3,
+        "format_version": 4,
         "source_path": os.path.abspath(DATA_FILE),
         "source_size_bytes": source.st_size,
         "source_mtime_ns": source.st_mtime_ns,
@@ -253,6 +253,8 @@ def prepare_data() -> int:
                 manifest.get("signature") == signature
                 and os.path.getsize(TRAIN_BIN) == train_tokens * 2
                 and os.path.getsize(VAL_BIN) == val_tokens * 2
+                and manifest.get("train_sha256") == _sha256_file(TRAIN_BIN)
+                and manifest.get("val_sha256") == _sha256_file(VAL_BIN)
                 and train_tokens > BLOCK_SIZE
                 and val_tokens > BLOCK_SIZE
             )
@@ -365,6 +367,8 @@ def prepare_data() -> int:
             "total_tokens": token_count,
             "train_tokens": train_tokens,
             "val_tokens": val_tokens,
+            "train_sha256": _sha256_file(TRAIN_BIN),
+            "val_sha256": _sha256_file(VAL_BIN),
         }
         with open(manifest_temporary, "w", encoding="utf-8") as manifest_file:
             json.dump(manifest, manifest_file, indent=2)
