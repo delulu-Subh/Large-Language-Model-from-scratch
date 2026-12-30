@@ -268,7 +268,11 @@ export default function App() {
   }, [messages, loading]);
 
   useEffect(() => {
-    localStorage.setItem("minigpt-generation-settings", JSON.stringify(settings));
+    try {
+      localStorage.setItem("minigpt-generation-settings", JSON.stringify(settings));
+    } catch {
+      // Preferences are session-local when browser storage is unavailable.
+    }
   }, [settings]);
 
   const openConversation = (id: string) => {
