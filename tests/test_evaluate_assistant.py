@@ -67,3 +67,83 @@ def test_read_evaluation_jsonl_rejects_assistant_ending_prompt(tmp_path):
     )
     with pytest.raises(ValueError, match="end with a user message"):
         read_evaluation_jsonl(path)
+
+
+
+def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
+    import torch
+
+    from evaluate_assistant import evaluate
+    from model import GPT, GPTConfig
+    from tokenizer import BPETokenizer
+
+    corpus = (
+        "The capital of France is Paris. "
+        "A list is an ordered mutable collection. "
+        "A dictionary stores key and value pairs. "
+    ) * 30
+    tokenizer = BPETokenizer()
+    tokenizer.train(corpus, vocab_size=300)
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(tokenizer_path))
+
+    config = GPTConfig(
+        vocab_size=len(tokenizer),
+        block_size=512,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    checkpoint_path = tmp_path / "base.pt"
+    torch.save({
+        "step": 1,
+        "val_loss": 6.0,
+        "model": model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+    }, checkpoint_path)
+
+    dataset_path = tmp_path / "evaluation.jsonl"
+    rows = [
+        {
+            "category": "factual",
+            "messages": [{"role": "user", "content": "What is the capital of France?"}],
+            "reference": "Paris.",
+        },
+        {
+            "category": "definitions",
+            "messages": [{"role": "user", "content": "What is a list?"}],
+            "reference": "An ordered mutable collection.",
+        },
+    ]
+    dataset_path.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+    report = evaluate(
+        str(checkpoint_path),
+        str(tokenizer_path),
+        str(dataset_path),
+        device="cpu",
+        max_new_tokens=2,
+    )
+
+    assert report["model"]["parameters"] == model.num_parameters()
+    assert report["evaluation"]["examples"] == 2
+    assert report["evaluation"]["decoding"]["strategy"] == "greedy"
+    assert set(report["evaluation"]["by_category"]) == {"factual", "definitions"}
+    assert len(report["results"]) == 2
+    assert all(
+        set(row["scores"]) == {"exact_match", "token_f1", "rouge_l_f1"}
+        for row in report["results"]
+    )
