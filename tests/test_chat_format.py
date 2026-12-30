@@ -121,9 +121,9 @@ def test_structural_markers_inside_assistant_content_are_supervised_as_escaped_t
         chr(token) for token, keep in zip(token_ids, loss_mask) if keep
     )
 
-    assert marker not in decoded
     assert r"<\|end_of_turn|>" in supervised_text
-    assert END_TURN_TOKEN in decoded
+    assert decoded.count(END_TURN_TOKEN) == 1
+    assert supervised_text.count(END_TURN_TOKEN) == 1
 
 
 def test_content_marker_escaping_is_idempotent_for_escaped_text():
