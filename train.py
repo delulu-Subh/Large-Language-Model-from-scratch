@@ -524,6 +524,7 @@ def save_checkpoint(
     optimizer: torch.optim.AdamW,
     step: int,
     val_loss: float,
+    rng_state: dict | None = None,
 ) -> None:
     save_checkpoint_atomic({
         "step": step,
@@ -536,7 +537,7 @@ def save_checkpoint(
         "training_config": ACTIVE_CONFIG,
         "tokenizer": os.path.abspath(TOKENIZER_FILE),
         "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
-        "rng_state": capture_rng_state(),
+        "rng_state": rng_state if rng_state is not None else capture_rng_state(),
     }, CHECKPOINT_PATH)
 
     print(
@@ -653,6 +654,10 @@ def train(resume: bool = False) -> None:
             param_group["lr"] = lr
 
         if step % EVAL_INTERVAL == 0:
+            # Save the RNG state from before validation. On resume the loop
+            # repeats validation at this same step, consuming the same NumPy
+            # batch draws before it reaches the next training batch.
+            evaluation_rng_state = capture_rng_state()
             losses = estimate_loss(model, DEVICE)
             elapsed = time.time() - t0
 
@@ -666,11 +671,18 @@ def train(resume: bool = False) -> None:
 
             if losses["val"] < best_val_loss:
                 best_val_loss = losses["val"]
-                save_checkpoint(model, optimizer, step, best_val_loss)
+                save_checkpoint(
+                    model, optimizer, step, best_val_loss,
+                    rng_state=evaluation_rng_state,
+                )
 
         elif step > 0 and step % SAVE_INTERVAL == 0:
+            evaluation_rng_state = capture_rng_state()
             losses = estimate_loss(model, DEVICE)
-            save_checkpoint(model, optimizer, step, losses["val"])
+            save_checkpoint(
+                model, optimizer, step, losses["val"],
+                rng_state=evaluation_rng_state,
+            )
 
         x, y = get_batch("train", DEVICE)
         _, loss = model(x, targets=y)
