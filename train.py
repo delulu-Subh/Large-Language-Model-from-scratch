@@ -553,6 +553,12 @@ def train(resume: bool = False) -> None:
     elif resume:
         print(f"No checkpoint found at {CHECKPOINT_PATH} - starting fresh.")
 
+    if start_step >= MAX_ITERS:
+        raise ValueError(
+            f"Checkpoint step {start_step} has already reached the requested "
+            f"MAX_ITERS={MAX_ITERS}. Increase --max_iters or start a new run."
+        )
+
     print(f"\nStarting training for {MAX_ITERS} steps ...\n")
     t0 = time.time()
 

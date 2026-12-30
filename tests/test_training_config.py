@@ -139,3 +139,31 @@ def test_resume_rejects_architecture_mismatch(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="architecture differs"):
         train.load_checkpoint(model, optimizer, "cpu")
+
+
+
+def test_max_iters_override_updates_decay_horizon_unless_explicit():
+    parser = build_arg_parser()
+    automatic = get_config(parser.parse_args([
+        "--max_iters", "900",
+        "--warmup_iters", "20",
+    ]))
+    explicit = get_config(parser.parse_args([
+        "--max_iters", "900",
+        "--warmup_iters", "20",
+        "--lr_decay_iters", "700",
+    ]))
+
+    assert automatic.train.lr_decay_iters == 900
+    assert explicit.train.lr_decay_iters == 700
+
+
+def test_config_rejects_invalid_cosine_decay_interval():
+    parser = build_arg_parser()
+    args = parser.parse_args([
+        "--max_iters", "100",
+        "--warmup_iters", "20",
+        "--lr_decay_iters", "20",
+    ])
+    with pytest.raises(ValueError, match="lr_decay_iters"):
+        get_config(args)

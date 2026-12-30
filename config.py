@@ -187,15 +187,21 @@ class Config:
         if t.eval_interval < 1 or t.save_interval < 1 or t.eval_iters < 1 or t.log_interval < 1:
             raise ValueError("evaluation, save, and logging intervals must be positive")
 
-        if t.min_lr >= t.lr:
+        if t.lr <= 0 or t.min_lr < 0 or t.min_lr >= t.lr:
             raise ValueError(
-                f"min_lr ({t.min_lr}) must be less than lr ({t.lr})."
+                f"learning rates must satisfy 0 <= min_lr ({t.min_lr}) < "
+                f"lr ({t.lr})."
             )
 
         if t.warmup_iters >= t.max_iters:
             raise ValueError(
                 f"warmup_iters ({t.warmup_iters}) must be less than "
                 f"max_iters ({t.max_iters})."
+            )
+        if t.lr_decay_iters <= t.warmup_iters:
+            raise ValueError(
+                "lr_decay_iters must be greater than warmup_iters so the "
+                "cosine schedule has a valid decay interval."
             )
 
         if not (0.0 < t.val_split < 1.0):
@@ -456,7 +462,7 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
         2. Preset values   (--preset small)
         3. Default values  (defined in the dataclasses above)
 
-    This is the function you call at the top of train.py and generate.py.
+    This is the function used by the pretraining entry point in train.py.
 
     Args:
         args : parsed argparse.Namespace, or None to parse sys.argv automatically
@@ -487,6 +493,8 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     # Training
     if args.batch_size   is not None: cfg.train.batch_size   = args.batch_size
     if args.max_iters    is not None: cfg.train.max_iters    = args.max_iters
+    if args.max_iters is not None and args.lr_decay_iters is None:
+        cfg.train.lr_decay_iters = cfg.train.max_iters
     if args.lr           is not None: cfg.train.lr           = args.lr
     if args.weight_decay is not None: cfg.train.weight_decay = args.weight_decay
     if args.grad_clip    is not None: cfg.train.grad_clip    = args.grad_clip
