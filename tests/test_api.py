@@ -431,6 +431,16 @@ def test_archive_restore_and_legacy_database_migration(tmp_path):
         archived_rows = client.get("/api/conversations?archived=true").json()
         assert [item["id"] for item in archived_rows] == ["legacy-id"]
 
+        archived_message = client.post(
+            "/api/conversations/legacy-id/messages",
+            json={"content": "Continue this archived chat."},
+        )
+        assert archived_message.status_code == 200
+        assert [item["id"] for item in client.get(
+            "/api/conversations?archived=true"
+        ).json()] == ["legacy-id"]
+        assert client.get("/api/conversations").json() == []
+
         restored = client.patch(
             "/api/conversations/legacy-id/archive",
             json={"archived": False},

@@ -311,7 +311,6 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
-            store.set_archived(conversation_id, False)
             previous_messages = store.list_messages(conversation_id)
             pending_user_message = store.add_message(
                 conversation_id, "user", content
@@ -365,7 +364,6 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
-            store.set_archived(conversation_id, False)
             edited = store.edit_user_message(conversation_id, message_id, content)
             if edited is None:
                 raise HTTPException(
@@ -407,7 +405,6 @@ def create_app(
         try:
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
-            store.set_archived(conversation_id, False)
             messages = store.list_messages(conversation_id)
             if (
                 len(messages) < 2

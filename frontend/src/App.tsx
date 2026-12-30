@@ -533,6 +533,7 @@ export default function App() {
       setConversations((current) =>
         current.filter((item) => item.id !== conversation.id)
       );
+      if (!archived) setShowArchived(false);
       if (archived && activeId === conversation.id) {
         setActiveId(null);
         setMessages([]);
