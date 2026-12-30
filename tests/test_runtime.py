@@ -52,6 +52,8 @@ def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path):
     assert info["name"] == "MiniGPT"
     assert info["status"] == "ready"
     assert info["external_llm"] is False
+    assert info["instruction_tuned"] is False
+    assert info["training_method"] == "pretraining"
     assert info["checkpoint_step"] == 12
     assert info["vocabulary_size"] == len(tokenizer)
 
@@ -67,3 +69,45 @@ def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path):
     ))
     assert all(isinstance(chunk, str) for chunk in chunks)
     assert sum(len(chunk) for chunk in chunks) <= 20
+
+
+def test_runtime_identifies_assistant_only_sft_checkpoint(tmp_path):
+    corpus = ("MiniGPT instruction tuning metadata check. " * 30)
+    tokenizer = BPETokenizer()
+    tokenizer.train(corpus, vocab_size=300)
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(tokenizer_path))
+
+    config = GPTConfig(
+        vocab_size=len(tokenizer),
+        block_size=128,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    checkpoint_path = tmp_path / "sft.pt"
+    torch.save({
+        "step": 4,
+        "model": model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+        "training": {"method": "assistant_only_sft"},
+    }, checkpoint_path)
+
+    runtime = MiniGPTRuntime(
+        checkpoint_path,
+        tokenizer_path,
+        device="cpu",
+    )
+    info = runtime.model_info()
+    assert info["instruction_tuned"] is True
+    assert info["training_method"] == "assistant_only_sft"

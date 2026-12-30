@@ -38,6 +38,8 @@ type ModelInfo = {
   device?: string;
   checkpoint_step?: number | null;
   validation_loss?: number | null;
+  instruction_tuned?: boolean;
+  training_method?: string;
   external_llm?: boolean;
   error?: string;
 };

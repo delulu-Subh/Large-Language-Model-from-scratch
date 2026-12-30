@@ -49,6 +49,10 @@ class MiniGPTRuntime:
 
     def model_info(self) -> dict[str, Any]:
         config = self.model.config
+        training_metadata = self.checkpoint.get("training") or {}
+        if not isinstance(training_metadata, dict):
+            training_metadata = {}
+        training_method = str(training_metadata.get("method") or "pretraining")
         return {
             "name": "MiniGPT",
             "status": "ready",
@@ -61,11 +65,8 @@ class MiniGPTRuntime:
             "device": str(self.device),
             "checkpoint_step": self.checkpoint.get("step"),
             "validation_loss": self.checkpoint.get("val_loss"),
-            "instruction_tuned": (
-                self.checkpoint.get("training", {}).get("method")
-                == "assistant_only_sft"
-            ),
-            "training_method": self.checkpoint.get("training", {}).get("method", "pretraining"),
+            "instruction_tuned": training_method == "assistant_only_sft",
+            "training_method": training_method,
             "external_llm": False,
         }
 
