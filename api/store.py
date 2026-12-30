@@ -168,11 +168,11 @@ class SQLiteConversationStore:
                 WHERE is_archived = ?
                   AND (
                     ? = ''
-                    OR title LIKE ? ESCAPE '\\' COLLATE NOCASE
+                    OR title COLLATE NOCASE LIKE ? ESCAPE '\\'
                     OR EXISTS (
                       SELECT 1 FROM messages
                       WHERE messages.conversation_id = conversations.id
-                        AND messages.content LIKE ? ESCAPE '\\' COLLATE NOCASE
+                        AND messages.content COLLATE NOCASE LIKE ? ESCAPE '\\'
                     )
                   )
                 ORDER BY updated_at DESC, created_at DESC

@@ -471,12 +471,16 @@ def test_conversation_search_matches_titles_and_message_content(tmp_path):
         )
         assert sent_first.status_code == sent_second.status_code == 200
 
+        renamed = client.patch(
+            f"/api/conversations/{second['id']}",
+            json={"title": "Python runtime notes"},
+        )
+        assert renamed.status_code == 200
         by_title = client.get(
             "/api/conversations",
-            params={"search": first["title"]},
+            params={"search": "runtime notes"},
         ).json()
-        # Untitled conversations receive a title from their first user message.
-        assert any(row["id"] == first["id"] for row in by_title)
+        assert [row["id"] for row in by_title] == [second["id"]]
 
         by_message = client.get(
             "/api/conversations",
@@ -522,3 +526,17 @@ def test_conversation_search_treats_sql_wildcards_as_literal_text(tmp_path):
             params={"search": "100%"},
         ).json()
         assert [row["id"] for row in results] == [first["id"]]
+
+
+
+def test_conversation_search_rejects_queries_over_200_characters(tmp_path):
+    app = create_app(
+        runtime=FakeRuntime(),
+        db_path=tmp_path / "conversation-search-length.sqlite3",
+    )
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/conversations",
+            params={"search": "x" * 201},
+        )
+        assert response.status_code == 422
