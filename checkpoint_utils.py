@@ -8,6 +8,7 @@ import inspect
 import os
 import pickle
 import uuid
+from copy import copy
 from pathlib import Path
 from typing import Any
 
@@ -151,7 +152,8 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
     from state dictionaries. Validate any legacy copies before dropping them,
     then keep strict loading for every learned parameter.
     """
-    compatible_state = dict(state_dict)
+    # A shallow copy preserves PyTorch's private state-dict version metadata.
+    compatible_state = copy(state_dict)
     for layer_index, block in enumerate(model.transformer["h"]):
         key = f"transformer.h.{layer_index}.attn.mask"
         if key not in compatible_state:
@@ -167,6 +169,7 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
             )
 
     model.load_state_dict(compatible_state, strict=True)
+
 
 def load_model_checkpoint(
     path: str | Path, device: str | torch.device
