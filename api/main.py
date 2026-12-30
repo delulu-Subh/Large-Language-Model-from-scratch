@@ -169,7 +169,9 @@ def create_app(
             raise HTTPException(status_code=422, detail="Message cannot be blank")
 
         previous_messages = store.list_messages(conversation_id)
-        store.add_message(conversation_id, "user", content)
+        pending_user_message = store.add_message(
+            conversation_id, "user", content
+        )
         if not previous_messages:
             store.update_title_from_first_message(conversation_id, content)
 
@@ -188,6 +190,7 @@ def create_app(
 
         def event_stream() -> Iterator[str]:
             generated: list[str] = []
+            completed = False
             try:
                 for chunk in active.stream_reply(
                     history,
@@ -209,16 +212,27 @@ def create_app(
                     conversation_id, "assistant", assistant_content
                 )
                 updated_conversation = store.get_conversation(conversation_id)
+                completed = True
                 yield _sse(
                     "done",
                     {"message": message, "conversation": updated_conversation},
                 )
+            except GeneratorExit:
+                # The browser pressed Stop or navigated away. A user turn
+                # without an assistant completion must not poison the next
+                # alternating user/assistant message sequence.
+                raise
             except Exception:
                 logger.exception("MiniGPT generation failed")
                 yield _sse(
                     "error",
                     {"message": "Generation failed. Check the local model and server logs."},
                 )
+            finally:
+                if not completed:
+                    store.delete_message(
+                        conversation_id, pending_user_message["id"]
+                    )
 
         return StreamingResponse(
             event_stream(),

@@ -19,14 +19,28 @@ class SQLiteConversationStore:
 
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = str(database_path)
-        if self.database_path != ":memory:":
+        self._uri = self.database_path == ":memory:"
+        self._connect_target = (
+            f"file:minigpt-{uuid.uuid4().hex}?mode=memory&cache=shared"
+            if self._uri else self.database_path
+        )
+        self._anchor = (
+            sqlite3.connect(self._connect_target, uri=True, check_same_thread=False)
+            if self._uri else None
+        )
+        if not self._uri:
             Path(self.database_path).expanduser().parent.mkdir(
                 parents=True, exist_ok=True
             )
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=30)
+        connection = sqlite3.connect(
+            self._connect_target,
+            timeout=30,
+            uri=self._uri,
+            check_same_thread=False,
+        )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 30000")
@@ -193,6 +207,34 @@ class SQLiteConversationStore:
                 "SELECT * FROM messages WHERE id = ?", (message_id,)
             ).fetchone()
         return self._message_dict(row)
+
+    def delete_message(self, conversation_id: str, message_id: str) -> bool:
+        """Delete a message only from the conversation that owns it."""
+        with self._session() as connection:
+            cursor = connection.execute(
+                "DELETE FROM messages WHERE id = ? AND conversation_id = ?",
+                (message_id, conversation_id),
+            )
+            deleted = cursor.rowcount > 0
+            if deleted:
+                connection.execute(
+                    """
+                    UPDATE conversations
+                    SET title = 'New chat', updated_at = ?
+                    WHERE id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM messages WHERE conversation_id = ?
+                      )
+                    """,
+                    (_now(), conversation_id, conversation_id),
+                )
+        return deleted
+
+    def close(self) -> None:
+        """Release the in-memory anchor connection, if one was created."""
+        if self._anchor is not None:
+            self._anchor.close()
+            self._anchor = None
 
     def list_messages(self, conversation_id: str) -> list[dict[str, Any]]:
         with self._session() as connection:

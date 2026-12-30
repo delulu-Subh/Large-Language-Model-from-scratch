@@ -147,3 +147,49 @@ def test_api_rejects_blank_message_and_unknown_conversation(tmp_path):
             json={"content": "   "},
         )
         assert response.status_code == 422
+
+
+
+class FailingRuntime(FakeRuntime):
+    def stream_reply(self, messages, **settings):
+        yield "partial"
+        raise RuntimeError("simulated generation fault")
+
+
+def test_failed_generation_removes_unanswered_user_turn(tmp_path):
+    app = create_app(
+        runtime=FailingRuntime(),
+        db_path=tmp_path / "failed-generation.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "This generation will fail."},
+        )
+        frames = parse_sse_frames(response.text)
+        assert [event for event, _ in frames] == ["token", "error"]
+
+        persisted = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert persisted == []
+        conversation = client.get(
+            f"/api/conversations/{conversation_id}"
+        ).json()
+        assert conversation["title"] == "New chat"
+
+
+def test_in_memory_store_keeps_schema_between_connections(tmp_path):
+    from api.store import SQLiteConversationStore
+
+    store = SQLiteConversationStore(":memory:")
+    try:
+        conversation = store.create_conversation()
+        saved = store.add_message(conversation["id"], "user", "Hello")
+        assert store.get_conversation(conversation["id"])["id"] == conversation["id"]
+        assert store.list_messages(conversation["id"])[0]["id"] == saved["id"]
+        assert store.delete_message(conversation["id"], saved["id"])
+        assert store.list_messages(conversation["id"]) == []
+    finally:
+        store.close()

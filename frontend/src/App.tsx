@@ -138,6 +138,17 @@ export default function App() {
   }, [loadConversations, loadModel]);
 
   useEffect(() => {
+    const handleShortcut = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (!loading) createNewChat();
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [loading]);
+
+  useEffect(() => {
     if (!activeId) {
       setMessages([]);
       return;
@@ -281,7 +292,8 @@ export default function App() {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, "\n");
         let separator = buffer.indexOf("\n\n");
         while (separator >= 0) {
           const frame = buffer.slice(0, separator);
@@ -316,6 +328,18 @@ export default function App() {
       abortRef.current = null;
       setLoading(false);
       void loadConversations();
+      if (conversationId) {
+        try {
+          const historyResponse = await fetch(
+            `/api/conversations/${conversationId}/messages`
+          );
+          if (historyResponse.ok) {
+            setMessages(await historyResponse.json());
+          }
+        } catch {
+          // Preserve the in-memory transcript if history refresh is unavailable.
+        }
+      }
       textareaRef.current?.focus();
     }
   };
