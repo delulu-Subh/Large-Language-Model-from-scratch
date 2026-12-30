@@ -34,7 +34,7 @@ def test_model_loss_supports_masked_labels():
     assert loss is not None and torch.isfinite(loss)
 
 
-def test_causal_attention_does_not_depend_on_future_tokens():
+def test_causal_attention_does_not_depend_on_future_tokens(, preserve_global_rng_state):
     torch.manual_seed(7)
     model = tiny_model().eval()
     left = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]])

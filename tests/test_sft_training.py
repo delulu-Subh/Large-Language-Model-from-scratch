@@ -13,7 +13,7 @@ from sft import build_parser, train, validate_training_args
 from tokenizer import BPETokenizer
 
 
-def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path, monkeypatch):
+def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path, monkeypatch, preserve_global_rng_state):
     corpus = (
         "Explain Python lists and dictionaries. "
         "A list is ordered and mutable. "

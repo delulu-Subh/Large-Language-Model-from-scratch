@@ -188,7 +188,7 @@ def test_interrupted_token_pair_replacement_removes_old_manifest(
 
 
 
-def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_path):
+def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_path, preserve_global_rng_state):
     from checkpoint_utils import load_model_checkpoint, validate_tokenizer_checkpoint
     from tokenizer import BPETokenizer
 

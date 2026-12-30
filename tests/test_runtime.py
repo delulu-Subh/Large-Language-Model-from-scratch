@@ -7,7 +7,7 @@ from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
 
 
-def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path):
+def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path, preserve_global_rng_state):
     corpus = (
         "the quick brown fox jumps over the lazy dog. "
         "MiniGPT learns from byte pair encoding. "
