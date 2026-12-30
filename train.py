@@ -15,6 +15,7 @@ import torch
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
 from checkpoint_utils import (
+    load_model_state_dict,
     read_checkpoint,
     resolve_config,
     save_checkpoint_atomic,
@@ -595,7 +596,7 @@ def load_checkpoint(
             "only the vocabulary-size check can be performed."
         )
 
-    model.load_state_dict(ckpt["model"])
+    load_model_state_dict(model, ckpt["model"])
     optimizer.load_state_dict(ckpt["optimizer"])
     if restore_rng_state(ckpt.get("rng_state")):
         print("Restored NumPy/PyTorch RNG state from checkpoint.")

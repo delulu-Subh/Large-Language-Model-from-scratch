@@ -109,3 +109,9 @@ def test_model_rejects_all_masked_targets_instead_of_returning_nan():
     labels = torch.full_like(tokens, -100)
     with pytest.raises(ValueError, match="no supervised positions"):
         model(tokens, targets=labels)
+
+def test_causal_masks_are_boolean_and_not_persisted_in_state_dict():
+    model = tiny_model()
+
+    assert model.transformer['h'][0].attn.mask.dtype == torch.bool
+    assert not any(key.endswith(".attn.mask") for key in model.state_dict())

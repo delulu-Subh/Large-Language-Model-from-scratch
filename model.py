@@ -112,8 +112,10 @@ class CausalSelfAttention(nn.Module):
         # We register it as a buffer so it moves to GPU with .to(device).
         self.register_buffer(
             "mask",
-            torch.tril(torch.ones(config.block_size, config.block_size))
-            .view(1, 1, config.block_size, config.block_size)
+            torch.tril(
+                torch.ones(config.block_size, config.block_size, dtype=torch.bool)
+            ).view(1, 1, config.block_size, config.block_size),
+            persistent=False,
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -150,7 +152,7 @@ class CausalSelfAttention(nn.Module):
 
         # ── Step 4: Apply causal mask ────────────────────────────────
         # Fill future positions with -inf so softmax gives them 0 weight.
-        att = att.masked_fill(self.mask[:, :, :T, :T] == 0, float('-inf'))
+        att = att.masked_fill(~self.mask[:, :, :T, :T], float("-inf"))
 
         # ── Step 5: Softmax → attention weights ──────────────────────
         att = F.softmax(att, dim=-1)   # (B, nh, T, T)  — rows sum to 1

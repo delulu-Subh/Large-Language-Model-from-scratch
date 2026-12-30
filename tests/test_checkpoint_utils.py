@@ -28,6 +28,68 @@ def test_reads_legacy_checkpoint_with_allowlisted_config(tmp_path):
     assert checkpoint["config"].block_size == 32
 
 
+def test_loads_legacy_checkpoint_with_persisted_causal_masks(tmp_path):
+    config = GPTConfig(
+        vocab_size=256, block_size=32, n_layer=2, n_head=2, n_embd=8, dropout=0.0
+    )
+    original = GPT(config)
+    legacy_state = dict(original.state_dict())
+    for layer_index, block in enumerate(original.transformer["h"]):
+        legacy_state[f"transformer.h.{layer_index}.attn.mask"] = (
+            block.attn.mask.float().clone()
+        )
+
+    path = tmp_path / "legacy-with-masks.pt"
+    torch.save({
+        "model": legacy_state,
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+        "step": 11,
+    }, path)
+
+    loaded, metadata = load_model_checkpoint(path, "cpu")
+    assert metadata["step"] == 11
+    assert not any(key.endswith(".attn.mask") for key in loaded.state_dict())
+    for name, tensor in original.state_dict().items():
+        assert torch.equal(tensor, loaded.state_dict()[name])
+
+
+def test_rejects_corrupted_legacy_attention_mask(tmp_path):
+    import pytest
+
+    config = GPTConfig(
+        vocab_size=256, block_size=32, n_layer=1, n_head=1, n_embd=8, dropout=0.0
+    )
+    model = GPT(config)
+    legacy_state = dict(model.state_dict())
+    mask_key = "transformer.h.0.attn.mask"
+    legacy_mask = model.transformer["h"][0].attn.mask.float().clone()
+    legacy_mask[0, 0, 0, -1] = 1.0
+    legacy_state[mask_key] = legacy_mask
+    path = tmp_path / "corrupted-mask.pt"
+    torch.save({
+        "model": legacy_state,
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+    }, path)
+
+    with pytest.raises(ValueError, match="does not match the model context"):
+        load_model_checkpoint(path, "cpu")
+
 def test_loads_legacy_checkpoint_end_to_end(tmp_path):
     config = GPTConfig(
         vocab_size=256,

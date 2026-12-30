@@ -143,6 +143,31 @@ def resolve_config(raw_config: Any) -> GPTConfig:
     )
 
 
+def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
+    """Load model weights while accepting legacy serialized causal masks.
+
+    Older checkpoints persisted one deterministic attention mask per layer.
+    Current models reconstruct those buffers from block_size and omit them
+    from state dictionaries. Validate any legacy copies before dropping them,
+    then keep strict loading for every learned parameter.
+    """
+    compatible_state = dict(state_dict)
+    for layer_index, block in enumerate(model.transformer["h"]):
+        key = f"transformer.h.{layer_index}.attn.mask"
+        if key not in compatible_state:
+            continue
+        legacy_mask = compatible_state.pop(key)
+        if not isinstance(legacy_mask, torch.Tensor):
+            raise ValueError(f"Legacy attention mask {key!r} is not a tensor")
+        expected = block.attn.mask.detach().to(device="cpu", dtype=torch.bool)
+        actual = legacy_mask.detach().to(device="cpu", dtype=torch.bool)
+        if actual.shape != expected.shape or not torch.equal(actual, expected):
+            raise ValueError(
+                f"Legacy attention mask {key!r} does not match the model context"
+            )
+
+    model.load_state_dict(compatible_state, strict=True)
+
 def load_model_checkpoint(
     path: str | Path, device: str | torch.device
 ) -> tuple[GPT, dict[str, Any]]:
@@ -153,6 +178,6 @@ def load_model_checkpoint(
 
     config = resolve_config(checkpoint.get("config"))
     model = GPT(config).to(device)
-    model.load_state_dict(checkpoint["model"], strict=True)
+    load_model_state_dict(model, checkpoint["model"])
     model.eval()
     return model, checkpoint
