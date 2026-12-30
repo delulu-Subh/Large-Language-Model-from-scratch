@@ -806,15 +806,15 @@ def train(resume: bool = False) -> None:
                 )
 
         elif step > 0 and step % SAVE_INTERVAL == 0:
+            # Resume starts at this same step and re-enters this save branch,
+            # so preserve the RNG state from before validation to replay the
+            # same validation draws before the next training batch.
+            evaluation_rng_state = capture_rng_state()
             losses = estimate_loss(model, DEVICE)
-            # This checkpoint is not at an evaluation boundary. On resume,
-            # the loop will not repeat this validation, so preserve the RNG
-            # state after validation rather than replaying its random draws.
-            post_evaluation_rng_state = capture_rng_state()
             best_val_loss = min(best_val_loss, losses["val"])
             save_checkpoint(
                 model, optimizer, step, losses["val"],
-                rng_state=post_evaluation_rng_state,
+                rng_state=evaluation_rng_state,
                 best_val_loss=best_val_loss,
             )
 
@@ -859,7 +859,10 @@ def train(resume: bool = False) -> None:
     losses = estimate_loss(model, DEVICE)
     final_checkpoint_rng_state = (
         final_evaluation_rng_state
-        if MAX_ITERS % EVAL_INTERVAL == 0
+        if (
+            MAX_ITERS % EVAL_INTERVAL == 0
+            or MAX_ITERS % SAVE_INTERVAL == 0
+        )
         else capture_rng_state()
     )
 

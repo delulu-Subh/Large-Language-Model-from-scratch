@@ -366,8 +366,8 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
     original_estimate_loss = train.estimate_loss
 
     def capture_evaluation_state(model, device):
-        losses = original_estimate_loss(model, device)
         evaluation_rng_states.append(train.capture_rng_state())
+        losses = original_estimate_loss(model, device)
         evaluation_losses.append(losses["val"])
         return losses
 
@@ -428,27 +428,27 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
         assert 1 in checkpoint_rng_states
         saved_checkpoint = checkpoint_rng_states[1]
         saved_state = saved_checkpoint["rng_state"]
-        post_validation_state = evaluation_rng_states[1]
+        pre_validation_state = evaluation_rng_states[1]
 
         assert saved_checkpoint["best_val_loss"] == min(evaluation_losses[:2])
         assert checkpoint_rng_states[3]["best_val_loss"] == min(evaluation_losses)
-        assert saved_state["numpy"] == post_validation_state["numpy"]
+        assert saved_state["numpy"] == pre_validation_state["numpy"]
         assert torch.equal(
             saved_state["torch_cpu"],
-            post_validation_state["torch_cpu"],
+            pre_validation_state["torch_cpu"],
         )
-        assert len(saved_state["torch_cuda"]) == len(post_validation_state["torch_cuda"])
+        assert len(saved_state["torch_cuda"]) == len(pre_validation_state["torch_cuda"])
         assert all(
             torch.equal(actual, expected)
             for actual, expected in zip(
                 saved_state["torch_cuda"],
-                post_validation_state["torch_cuda"],
+                pre_validation_state["torch_cuda"],
             )
         )
         if saved_state.get("torch_mps") is not None:
             assert torch.equal(
                 saved_state["torch_mps"],
-                post_validation_state["torch_mps"],
+                pre_validation_state["torch_mps"],
             )
     finally:
         train.clear_batch_cache()
