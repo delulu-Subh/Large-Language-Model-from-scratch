@@ -650,6 +650,7 @@ export default function App() {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            maxLength={200}
             placeholder="Search conversations"
             aria-label="Search conversations"
           />
@@ -658,7 +659,11 @@ export default function App() {
         <div className="conversation-list">
           {conversations.length === 0 ? (
             <div className="no-conversations">
-              {search ? "No matching conversations" : "Your conversations will appear here."}
+              {search
+                ? "No matching conversations"
+                : showArchived
+                  ? "No archived conversations."
+                  : "Your conversations will appear here."}
             </div>
           ) : (
             conversations.map((conversation) => (
