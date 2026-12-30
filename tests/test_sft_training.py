@@ -1,10 +1,11 @@
 import json
 
 import torch
+import pytest
 
 from checkpoint_utils import load_model_checkpoint
 from model import GPT, GPTConfig
-from sft import build_parser, train
+from sft import build_parser, train, validate_training_args
 from tokenizer import BPETokenizer
 
 
@@ -96,3 +97,27 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     from checkpoint_utils import sha256_file, validate_tokenizer_checkpoint
     assert metadata["tokenizer_sha256"] == sha256_file(tokenizer_path)
     assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
+
+
+def test_sft_argument_validation_rejects_invalid_intervals_and_numbers():
+    parser = build_parser()
+    invalid_cases = [
+        (["--log-interval", "0"], "log_interval"),
+        (["--eval-interval", "0"], "eval_interval"),
+        (["--val-split", "1.0"], "val_split"),
+        (["--learning-rate", "nan"], "learning_rate"),
+        (["--weight-decay", "-0.1"], "weight_decay"),
+        (["--grad-clip", "0"], "grad_clip"),
+        (["--device", "tpu"], "device must be one of"),
+    ]
+    for arguments, expected in invalid_cases:
+        with pytest.raises(ValueError, match=expected):
+            validate_training_args(parser.parse_args(arguments))
+
+
+def test_sft_argument_validation_rejects_unavailable_accelerator(monkeypatch):
+    parser = build_parser()
+    args = parser.parse_args(["--device", "cuda"])
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(ValueError, match="CUDA was requested"):
+        validate_training_args(args)

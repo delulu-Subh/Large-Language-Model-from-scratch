@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 from pathlib import Path
 from typing import Any, Sequence
@@ -197,7 +198,39 @@ def evaluate(
         raise RuntimeError("Validation dataset contains no supervised assistant tokens")
     return weighted_loss / supervised_tokens
 
+def validate_training_args(args: argparse.Namespace) -> None:
+    """Validate SFT settings before loading a checkpoint or allocating a model."""
+    positive_ints = {
+        "steps": args.steps,
+        "batch_size": args.batch_size,
+        "eval_interval": args.eval_interval,
+        "eval_batches": args.eval_batches,
+        "log_interval": args.log_interval,
+    }
+    for name, value in positive_ints.items():
+        if not isinstance(value, int) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+
+    if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
+        raise ValueError("learning_rate must be finite and positive")
+    if not math.isfinite(args.weight_decay) or args.weight_decay < 0:
+        raise ValueError("weight_decay must be finite and non-negative")
+    if not math.isfinite(args.grad_clip) or args.grad_clip <= 0:
+        raise ValueError("grad_clip must be finite and positive")
+    if not math.isfinite(args.val_split) or not 0.0 < args.val_split < 1.0:
+        raise ValueError("val_split must be between 0 and 1")
+
+    if args.device not in {None, "cpu", "cuda", "mps"}:
+        raise ValueError("device must be one of: cpu, cuda, mps")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        raise ValueError("CUDA was requested but is not available")
+    if args.device == "mps" and not torch.backends.mps.is_available():
+        raise ValueError("MPS was requested but is not available")
+
+
 def train(args: argparse.Namespace) -> None:
+    validate_training_args(args)
+
     from dataclasses import asdict
 
     from checkpoint_utils import (
@@ -330,12 +363,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 if __name__ == "__main__":
     arguments = build_parser().parse_args()
-    if arguments.steps < 1 or arguments.batch_size < 1:
-        raise SystemExit("steps and batch-size must be positive")
-    if arguments.eval_interval < 1 or arguments.eval_batches < 1:
-        raise SystemExit("eval-interval and eval-batches must be positive")
-    if arguments.learning_rate <= 0 or arguments.grad_clip <= 0:
-        raise SystemExit("learning-rate and grad-clip must be positive")
-    if arguments.weight_decay < 0:
-        raise SystemExit("weight-decay cannot be negative")
+    try:
+        validate_training_args(arguments)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     train(arguments)
