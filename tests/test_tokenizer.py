@@ -1,4 +1,7 @@
+import json
 import random
+
+import pytest
 
 from tokenizer import BPETokenizer
 
@@ -159,3 +162,46 @@ def test_atomic_tokenizer_save_failure_preserves_previous_file(tmp_path, monkeyp
 
     assert path.read_text(encoding="utf-8") == '{"known_good": true}'
     assert list(tmp_path.glob("tokenizer.json.*.tmp")) == []
+
+
+
+def test_tokenizer_load_rejects_non_contiguous_vocabulary_ids(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("A compact tokenizer validation sample. " * 20, vocab_size=300)
+    path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(path))
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["vocab"] = [entry for entry in data["vocab"] if entry[0] != 17]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="contiguous"):
+        BPETokenizer.load(str(path))
+
+
+def test_tokenizer_load_rejects_non_sequential_merge_ids(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("A compact tokenizer validation sample. " * 20, vocab_size=300)
+    path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(path))
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["merges"][0][2] += 1
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="sequential"):
+        BPETokenizer.load(str(path))
+
+
+def test_tokenizer_load_rejects_merge_vocab_byte_mismatch(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("A compact tokenizer validation sample. " * 20, vocab_size=300)
+    path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(path))
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["vocab"][256][1] = "00"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="does not match merge"):
+        BPETokenizer.load(str(path))

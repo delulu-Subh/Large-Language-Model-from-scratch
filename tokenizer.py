@@ -439,14 +439,90 @@ class BPETokenizer:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
+        if not isinstance(data, dict):
+            raise ValueError("Tokenizer file must contain a JSON object")
+
+        vocab_size = data.get("vocab_size")
+        raw_merges = data.get("merges")
+        raw_vocab = data.get("vocab")
+        if type(vocab_size) is not int or vocab_size < 256:
+            raise ValueError("Tokenizer vocab_size must be an integer of at least 256")
+        if not isinstance(raw_merges, list) or not isinstance(raw_vocab, list):
+            raise ValueError("Tokenizer file must contain merges and vocab arrays")
+        if len(raw_merges) != vocab_size - 256:
+            raise ValueError(
+                "Tokenizer merge count does not match vocab_size; "
+                "the vocabulary may be incomplete"
+            )
+
+        vocab: dict[int, bytes] = {}
+        for index, entry in enumerate(raw_vocab):
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 2
+                or type(entry[0]) is not int
+                or not isinstance(entry[1], str)
+            ):
+                raise ValueError(f"Tokenizer vocabulary entry {index} is malformed")
+            token_id, encoded_bytes = entry
+            if token_id in vocab:
+                raise ValueError(f"Tokenizer vocabulary contains duplicate ID {token_id}")
+            try:
+                token_bytes = bytes.fromhex(encoded_bytes)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Tokenizer vocabulary entry {index} contains invalid hex bytes"
+                ) from exc
+            if not token_bytes:
+                raise ValueError(f"Tokenizer vocabulary token {token_id} is empty")
+            vocab[token_id] = token_bytes
+
+        if set(vocab) != set(range(vocab_size)):
+            raise ValueError(
+                "Tokenizer vocabulary IDs must be contiguous from zero through "
+                "vocab_size - 1"
+            )
+
+        for token_id in range(256):
+            if vocab[token_id] != bytes((token_id,)):
+                raise ValueError(
+                    f"Tokenizer base-byte token {token_id} is missing or invalid"
+                )
+
+        merges: dict[tuple[int, int], int] = {}
+        for index, entry in enumerate(raw_merges):
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 3
+                or any(type(value) is not int for value in entry)
+            ):
+                raise ValueError(f"Tokenizer merge entry {index} is malformed")
+            left, right, new_id = entry
+            expected_id = 256 + index
+            if new_id != expected_id:
+                raise ValueError(
+                    f"Tokenizer merge IDs must be sequential; expected "
+                    f"{expected_id}, found {new_id}"
+                )
+            if left >= new_id or right >= new_id:
+                raise ValueError(
+                    f"Tokenizer merge {index} references a token that is not "
+                    "defined before the merge"
+                )
+            pair = (left, right)
+            if pair in merges:
+                raise ValueError(f"Tokenizer contains duplicate merge pair {pair}")
+            if vocab[new_id] != vocab[left] + vocab[right]:
+                raise ValueError(
+                    f"Tokenizer vocabulary token {new_id} does not match merge "
+                    f"{index} source bytes"
+                )
+            merges[pair] = new_id
+
         tok = cls()
-        tok.vocab_size = data["vocab_size"]
-
-        # Rebuild merges dict: [a, b, new_id] → {(a,b): new_id}
-        tok.merges = {(a, b): new_id for a, b, new_id in data["merges"]}
-
-        # Rebuild vocab dict: [id, hex_str] → {id: bytes}
-        tok.vocab = {token_id: bytes.fromhex(hex_str) for token_id, hex_str in data["vocab"]}
+        tok.vocab_size = vocab_size
+        tok.merges = merges
+        tok.vocab = vocab
 
         print(f"Tokenizer loaded from {path}  (vocab_size={tok.vocab_size})")
         return tok
