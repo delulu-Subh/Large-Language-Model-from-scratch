@@ -113,7 +113,7 @@ def test_generation_wrappers_reject_non_finite_temperature(generator, temperatur
     tokenizer = ByteTokenizer()
 
     with pytest.raises(
-        ValueError, match="temperature must be finite and greater than zero"
+        ValueError, match="temperature must be finite and non-negative"
     ):
         generator(
             model,
@@ -122,4 +122,37 @@ def test_generation_wrappers_reject_non_finite_temperature(generator, temperatur
             max_tokens=1,
             temperature=temperature,
             top_k=1,
+        )
+
+
+
+def test_streaming_generation_temperature_zero_uses_greedy_argmax(capsys):
+    model = ScriptedModel("G")
+    tokenizer = ByteTokenizer()
+
+    generate_streaming(
+        model,
+        tokenizer,
+        prompt="Prompt: ",
+        max_tokens=1,
+        temperature=0,
+        top_k=0,
+    )
+
+    assert capsys.readouterr().out == "Prompt: G\n"
+
+
+def test_streaming_generation_allows_zero_top_k_and_rejects_negative_top_k():
+    import pytest
+
+    model = ScriptedModel("G")
+    tokenizer = ByteTokenizer()
+    with pytest.raises(ValueError, match="top_k must be zero"):
+        generate_streaming(
+            model,
+            tokenizer,
+            prompt="Prompt: ",
+            max_tokens=1,
+            temperature=1.0,
+            top_k=-1,
         )

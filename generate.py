@@ -63,10 +63,10 @@ def _validate_generation_settings(
     """Reject invalid sampling settings before model inference starts."""
     if max_tokens < 1:
         raise ValueError("max_tokens must be positive")
-    if not math.isfinite(temperature) or temperature <= 0:
-        raise ValueError("temperature must be finite and greater than zero")
-    if top_k is not None and top_k < 1:
-        raise ValueError("top_k must be positive")
+    if not math.isfinite(temperature) or temperature < 0:
+        raise ValueError("temperature must be finite and non-negative")
+    if top_k is not None and top_k < 0:
+        raise ValueError("top_k must be zero (disabled) or positive")
 
 
 # ===========================================================================
@@ -274,17 +274,21 @@ def generate_streaming(
             logits, _ = model(idx_cond)
             logits     = logits[:, -1, :]           # (1, vocab_size)
 
-            # Apply temperature
-            logits = logits / temperature
+            if temperature == 0:
+                next_token = torch.argmax(logits, dim=-1, keepdim=True)
+            else:
+                # Apply temperature and optional top-k filtering.
+                logits = logits / temperature
+                if top_k:
+                    top_values, _ = torch.topk(
+                        logits, min(top_k, logits.size(-1))
+                    )
+                    logits[logits < top_values[:, [-1]]] = float("-inf")
 
-            # Top-k filtering
-            if top_k is not None:
-                top_values, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                logits[logits < top_values[:, [-1]]] = float("-inf")
-
-            # Sample
-            probs      = F.softmax(logits, dim=-1)
-            next_token = torch.multinomial(probs, num_samples=1)  # (1, 1)
+                probabilities = F.softmax(logits, dim=-1)
+                next_token = torch.multinomial(
+                    probabilities, num_samples=1
+                )
 
             # Decode just this one token and print it immediately
             token_id = int(next_token.item())
@@ -443,10 +447,10 @@ if __name__ == "__main__":
     )
     if args.tokens < 1:
         raise SystemExit("--tokens must be positive")
-    if not math.isfinite(args.temp) or args.temp <= 0:
-        raise SystemExit("--temp must be finite and greater than zero")
-    if args.top_k < 1:
-        raise SystemExit("--top_k must be positive")
+    if not math.isfinite(args.temp) or args.temp < 0:
+        raise SystemExit("--temp must be finite and non-negative")
+    if args.top_k < 0:
+        raise SystemExit("--top_k must be zero (disabled) or positive")
 
     # ── One-shot or interactive ───────────────────────────────────────
     if args.prompt is not None:
