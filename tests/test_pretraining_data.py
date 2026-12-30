@@ -448,6 +448,85 @@ def test_periodic_non_boundary_checkpoint_saves_post_validation_rng(
             mps_backend.set_rng_state(mps_rng_state)
 
 
+def test_overlapping_eval_and_save_intervals_still_save_worse_checkpoint(
+    monkeypatch, tmp_path
+):
+    _source, _tokenizer, _train_bin, _val_bin, _manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    checkpoint_path = tmp_path / "overlapping-interval-checkpoint.pt"
+
+    validation_losses = iter([0.5, 0.8, 0.7, 0.9])
+    saved_checkpoints = []
+    original_capture_rng_state = train.capture_rng_state
+
+    def fake_estimate_loss(model, device):
+        # Consume random values to model the batch draws performed by validation.
+        np.random.randint(0, 10_000)
+        torch.randint(0, 10_000, (1,))
+        value = next(validation_losses)
+        return {"train": value + 0.1, "val": value}
+
+    def capture_saved_checkpoint(
+        model, optimizer, step, val_loss, rng_state=None, best_val_loss=None
+    ):
+        saved_checkpoints.append({
+            "step": step,
+            "val_loss": val_loss,
+            "best_val_loss": best_val_loss,
+            "rng_state": rng_state,
+        })
+
+    monkeypatch.setattr(train, "estimate_loss", fake_estimate_loss)
+    monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+
+    overrides = {
+        "CHECKPOINT_PATH": str(checkpoint_path),
+        "BLOCK_SIZE": 16,
+        "N_LAYER": 1,
+        "N_HEAD": 2,
+        "N_EMBD": 8,
+        "DROPOUT": 0.0,
+        "BIAS": True,
+        "BATCH_SIZE": 2,
+        "MAX_ITERS": 3,
+        "LEARNING_RATE": 1e-3,
+        "WEIGHT_DECAY": 0.01,
+        "BETA1": 0.9,
+        "BETA2": 0.95,
+        "GRAD_CLIP": 1.0,
+        "WARMUP_ITERS": 0,
+        "LR_DECAY_ITERS": 3,
+        "MIN_LR": 1e-5,
+        "EVAL_INTERVAL": 1,
+        "SAVE_INTERVAL": 2,
+        "EVAL_ITERS": 1,
+        "LOG_INTERVAL": 1,
+        "SEED": 123,
+        "DEVICE": "cpu",
+        "ACTIVE_CONFIG": None,
+    }
+    for name, value in overrides.items():
+        monkeypatch.setattr(train, name, value)
+
+    numpy_rng_state = np.random.get_state()
+    torch_rng_state = torch.get_rng_state()
+    try:
+        train.train(resume=False)
+
+        # Step 0 saves the first best checkpoint. Step 2 is both an evaluation
+        # and periodic-save boundary; it must save even though loss worsened.
+        step_two = [item for item in saved_checkpoints if item["step"] == 2]
+        assert len(step_two) == 1
+        assert step_two[0]["val_loss"] == 0.7
+        assert step_two[0]["best_val_loss"] == 0.5
+        assert step_two[0]["rng_state"] is not None
+    finally:
+        train.clear_batch_cache()
+        np.random.set_state(numpy_rng_state)
+        torch.set_rng_state(torch_rng_state)
+
+
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
     _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
         monkeypatch, tmp_path

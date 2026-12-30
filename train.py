@@ -753,8 +753,16 @@ def train(resume: bool = False) -> None:
                 f"time {elapsed:.1f}s"
             )
 
-            if losses["val"] < best_val_loss:
+            improved = losses["val"] < best_val_loss
+            if improved:
                 best_val_loss = losses["val"]
+
+            periodic_save_due = (
+                step > 0 and step % SAVE_INTERVAL == 0
+            )
+            # Evaluate only once when intervals overlap, but still honour the
+            # periodic checkpoint schedule if this validation did not improve.
+            if improved or periodic_save_due:
                 save_checkpoint(
                     model, optimizer, step, losses["val"],
                     rng_state=evaluation_rng_state,
