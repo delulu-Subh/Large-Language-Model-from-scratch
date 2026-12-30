@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import torch
 from torch.nn import functional as F
 
@@ -70,7 +71,7 @@ def _apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
 
 
 @torch.inference_mode()
-def generate_reply(
+def iter_reply_chunks(
     model: torch.nn.Module,
     tokenizer: BPETokenizer,
     messages: list[dict[str, str]],
@@ -79,14 +80,21 @@ def generate_reply(
     temperature: float = 0.7,
     top_k: int = 40,
     top_p: float = 0.9,
-) -> str:
-    """Generate one assistant turn and stop at the learned end-turn marker."""
+):
+    """Yield decoded assistant text without exposing the end-of-turn marker.
+
+    A rolling token buffer delays only a possible prefix of the stop sequence.
+    The incremental UTF-8 decoder prevents replacement characters when a BPE
+    token ends in the middle of a multi-byte character.
+    """
     if max_new_tokens < 1:
         raise ValueError("max_new_tokens must be positive")
     if temperature <= 0:
         raise ValueError("temperature must be greater than zero")
     if top_k < 0:
         raise ValueError("top_k must be zero (disabled) or positive")
+    if not 0.0 < top_p <= 1.0:
+        raise ValueError("top_p must be in the interval (0, 1]")
 
     device = next(model.parameters()).device
     prompt_ids = encode_prompt(tokenizer, messages)
@@ -95,15 +103,13 @@ def generate_reply(
         raise ValueError("Prompt leaves no room for generation; shorten the conversation")
 
     generation_budget = min(max_new_tokens, block_size - len(prompt_ids))
-    if generation_budget < 1:
-        raise ValueError("Prompt leaves no room for generation")
-
     stop_ids = tokenizer.encode(END_TURN_TOKEN)
     if not stop_ids:
         raise RuntimeError("Tokenizer produced no tokens for the assistant end marker")
 
-    generated: list[int] = []
     sequence = torch.tensor([prompt_ids], dtype=torch.long, device=device)
+    pending: list[int] = []
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     for _ in range(generation_budget):
         model_input = sequence[:, -block_size:]
@@ -121,17 +127,67 @@ def generate_reply(
         probabilities = F.softmax(next_logits, dim=-1)
         next_token = torch.multinomial(probabilities, num_samples=1)
         token_id = int(next_token.item())
-        generated.append(token_id)
+        pending.append(token_id)
         sequence = torch.cat((sequence, next_token), dim=1)
 
         if (
-            len(generated) >= len(stop_ids)
-            and generated[-len(stop_ids):] == stop_ids
+            len(pending) >= len(stop_ids)
+            and pending[-len(stop_ids):] == stop_ids
         ):
-            generated = generated[:-len(stop_ids)]
+            del pending[-len(stop_ids):]
             break
 
-    return tokenizer.decode(generated).strip()
+        # Keep the longest suffix that could still become the stop marker.
+        keep = 0
+        for prefix_length in range(min(len(stop_ids), len(pending)), 0, -1):
+            if pending[-prefix_length:] == stop_ids[:prefix_length]:
+                keep = prefix_length
+                break
+
+        emit_count = len(pending) - keep
+        if emit_count:
+            emitted = pending[:emit_count]
+            del pending[:emit_count]
+            chunk = decoder.decode(
+                b"".join(tokenizer.vocab[item] for item in emitted),
+                final=False,
+            )
+            if chunk:
+                yield chunk
+
+    if pending:
+        chunk = decoder.decode(
+            b"".join(tokenizer.vocab[item] for item in pending),
+            final=False,
+        )
+        if chunk:
+            yield chunk
+
+    final_chunk = decoder.decode(b"", final=True)
+    if final_chunk:
+        yield final_chunk
+
+
+def generate_reply(
+    model: torch.nn.Module,
+    tokenizer: BPETokenizer,
+    messages: list[dict[str, str]],
+    *,
+    max_new_tokens: int = 96,
+    temperature: float = 0.7,
+    top_k: int = 40,
+    top_p: float = 0.9,
+) -> str:
+    """Generate one complete assistant turn using the shared token streamer."""
+    return "".join(iter_reply_chunks(
+        model,
+        tokenizer,
+        messages,
+        max_new_tokens=max_new_tokens,
+        temperature=temperature,
+        top_k=top_k,
+        top_p=top_p,
+    ))
 
 
 def run_chat(args: argparse.Namespace) -> None:
