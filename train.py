@@ -195,7 +195,8 @@ def prepare_data() -> int:
     if not os.path.exists(DATA_FILE):
         raise FileNotFoundError(f"Dataset not found: {DATA_FILE}")
 
-    if os.path.exists(TOKENIZER_FILE):
+    tokenizer_was_present = os.path.exists(TOKENIZER_FILE)
+    if tokenizer_was_present:
         print(f"Loading tokenizer from {TOKENIZER_FILE} ...")
         tok = BPETokenizer.load(TOKENIZER_FILE)
     else:
@@ -210,6 +211,20 @@ def prepare_data() -> int:
         del text
 
     vocab_size = len(tok)
+    if tokenizer_was_present and vocab_size != TOKENIZER_VOCAB_SIZE:
+        raise ValueError(
+            f"Existing tokenizer has {vocab_size} tokens, but the selected "
+            f"configuration requests {TOKENIZER_VOCAB_SIZE}. Use the matching "
+            "vocabulary size or choose a new --tokenizer path to train a new tokenizer."
+        )
+    if not tokenizer_was_present and vocab_size != TOKENIZER_VOCAB_SIZE:
+        print(
+            f"Warning: the corpus produced {vocab_size} tokens, fewer than the "
+            f"requested {TOKENIZER_VOCAB_SIZE}. The model will use the actual size."
+        )
+        TOKENIZER_VOCAB_SIZE = vocab_size
+        if ACTIVE_CONFIG is not None:
+            ACTIVE_CONFIG["model"]["vocab_size"] = vocab_size
     if vocab_size > np.iinfo(np.uint16).max + 1:
         raise ValueError(
             f"Vocabulary size {vocab_size} exceeds uint16 token storage capacity"

@@ -25,7 +25,7 @@ How to use it in your other files:
     path  = cfg.paths.checkpoint # file paths in cfg.paths
 
 Preset sizes (pass --preset when running train.py):
-    nano    →  ~200K  params  (trains in minutes on a laptop CPU)
+    nano    →  ~0.4M  params  (for smoke tests and CPU experiments)
     small   →  ~10M   params  (good for experimenting on a GPU)
     medium  →  ~85M   params  (GPT-2 small equivalent)
     large   →  ~350M  params  (GPT-2 medium equivalent, needs a good GPU)
@@ -85,9 +85,9 @@ class TrainConfig:
     min_lr        : float = 3e-5    # LR floor (never drops below this)
 
     # ── Logging and saving ────────────────────────────────────────────
-    eval_interval : int   = 250     # evaluate on val set every N steps
-    save_interval : int   = 500     # save checkpoint every N steps
-    eval_iters    : int   = 50      # batches to average for val loss estimate
+    eval_interval : int   = 500     # evaluate on val set every N steps
+    save_interval : int   = 1000    # save checkpoint every N steps
+    eval_iters    : int   = 5       # batches to average for val loss estimate
     log_interval  : int   = 10      # print training loss every N steps
 
     # ── Data split ────────────────────────────────────────────────────

@@ -1,4 +1,10 @@
+from dataclasses import asdict
+
+import pytest
+import torch
+
 from config import build_arg_parser, get_config
+from model import GPT, GPTConfig
 
 import train
 
@@ -99,3 +105,37 @@ def test_config_rejects_invalid_architecture_and_dropout():
         assert "dropout" in str(exc)
     else:
         raise AssertionError("Expected invalid dropout to be rejected")
+
+
+
+def test_resume_rejects_architecture_mismatch(tmp_path, monkeypatch):
+    current_config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(current_config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_config = GPTConfig(
+        vocab_size=300,
+        block_size=64,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    checkpoint_path = tmp_path / "resume.pt"
+    torch.save({
+        "step": 4,
+        "val_loss": 1.5,
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "config": asdict(checkpoint_config),
+    }, checkpoint_path)
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+
+    with pytest.raises(ValueError, match="architecture differs"):
+        train.load_checkpoint(model, optimizer, "cpu")

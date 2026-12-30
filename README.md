@@ -63,6 +63,37 @@ The report includes parameter count, architecture, context length, tokenizer
 vocabulary compatibility, checkpoint metadata, PyTorch version, and available
 hardware. It loads the checkpoint on CPU and does not start training.
 
+## Pretrain a model from scratch
+
+Place a UTF-8 text corpus at data/input.txt, then run the CPU-friendly smoke
+profile:
+
+    python train.py --preset nano --max_iters 2000 --device cpu
+
+The default configuration matches the repository's current compact model
+(4 layers, 4 attention heads, 128 embedding dimensions, 512-token context).
+Use --preset small to move to a larger architecture after checking available
+RAM/VRAM:
+
+    python train.py --preset small --device cuda
+
+Architecture and training settings can be overridden independently, for
+example:
+
+    python train.py --n_layer 4 --n_head 4 --n_embd 128 --block_size 512 --batch_size 8 --max_iters 10000
+
+Use --data_dir to choose the raw and tokenized data directory, and --checkpoint
+and --tokenizer to choose artifact paths. Existing tokenizers must match the
+requested vocabulary size; choose a new tokenizer path when intentionally
+training a different vocabulary. Resume only with the same model architecture:
+
+    python train.py --resume --preset nano --device cpu
+
+The active configuration and architecture are saved with each checkpoint.
+Inspect the resulting artifact before serving it:
+
+    python inspect_checkpoint.py --checkpoint checkpoint.pt --tokenizer tokenizer.json
+
 ## Run local command-line chat
 
     python chat.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json
