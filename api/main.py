@@ -323,9 +323,15 @@ def create_app(
             if store.get_conversation(conversation_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found")
             previous_messages = store.list_messages(conversation_id)
-            pending_user_message = store.add_message(
-                conversation_id, "user", content
-            )
+            if previous_messages and previous_messages[-1]["role"] == "user":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The previous user message has no assistant response. "
+                        "Retry or edit that message before sending another turn."
+                    ),
+                )
+            store.add_message(conversation_id, "user", content)
             if not previous_messages:
                 store.update_title_from_first_message(conversation_id, content)
 
@@ -345,7 +351,7 @@ def create_app(
                 conversation_id,
                 request,
                 history,
-                pending_user_message["id"],
+                None,
             )
         except Exception:
             release_conversation(conversation_id)

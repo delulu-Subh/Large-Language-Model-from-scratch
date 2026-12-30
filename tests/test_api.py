@@ -156,7 +156,7 @@ class FailingRuntime(FakeRuntime):
         raise RuntimeError("simulated generation fault")
 
 
-def test_failed_generation_removes_unanswered_user_turn(tmp_path):
+def test_failed_generation_keeps_unanswered_user_turn_for_retry(tmp_path):
     app = create_app(
         runtime=FailingRuntime(),
         db_path=tmp_path / "failed-generation.sqlite3",
@@ -173,11 +173,19 @@ def test_failed_generation_removes_unanswered_user_turn(tmp_path):
         persisted = client.get(
             f"/api/conversations/{conversation_id}/messages"
         ).json()
-        assert persisted == []
+        assert len(persisted) == 1
+        assert persisted[0]["role"] == "user"
+        assert persisted[0]["content"] == "This generation will fail."
+
+        blocked = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "Do not append a second unanswered user message."},
+        )
+        assert blocked.status_code == 409
         conversation = client.get(
             f"/api/conversations/{conversation_id}"
         ).json()
-        assert conversation["title"] == "New chat"
+        assert conversation["title"] == "This generation will fail."
 
 
 def test_in_memory_store_keeps_schema_between_connections(tmp_path):
@@ -300,8 +308,8 @@ def test_failed_generation_releases_conversation_for_next_request(tmp_path):
         ]
 
         second = client.post(
-            f"/api/conversations/{conversation_id}/messages",
-            json={"content": "Second attempt"},
+            f"/api/conversations/{conversation_id}/regenerate",
+            json={},
         )
         assert second.status_code == 200
         assert [event for event, _ in parse_sse_frames(second.text)] == [
@@ -311,6 +319,7 @@ def test_failed_generation_releases_conversation_for_next_request(tmp_path):
             f"/api/conversations/{conversation_id}/messages"
         ).json()
         assert [message["role"] for message in persisted] == ["user", "assistant"]
+        assert persisted[0]["content"] == "First attempt"
         assert persisted[-1]["content"] == "recovered"
 
 
