@@ -262,7 +262,7 @@ def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, mo
     legacy_checkpoint = torch.load(
         checkpoint_path, map_location="cpu", weights_only=True
     )
-    legacy_checkpoint["model"] = dict(legacy_checkpoint["model"])
+    # Keep the OrderedDict state-dict metadata intact while adding old buffers.
     for layer_index, block in enumerate(model.transformer["h"]):
         legacy_checkpoint["model"][
             f"transformer.h.{layer_index}.attn.mask"
