@@ -6,6 +6,7 @@ import os
 import math
 import time
 import argparse
+import hashlib
 import json
 from dataclasses import asdict
 import numpy as np
@@ -74,8 +75,16 @@ DEVICE = (
 # 1. DATA PREPARATION
 # ===========================================================================
 
+def _sha256_file(path: str, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
-    """Return inexpensive source metadata used to invalidate token caches."""
+    """Return source metadata and tokenizer content digest for cache invalidation."""
     source = os.stat(DATA_FILE)
     tokenizer_stat = os.stat(tokenizer_path)
     return {
@@ -89,6 +98,7 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
         "tokenizer_path": os.path.abspath(tokenizer_path),
         "tokenizer_size_bytes": tokenizer_stat.st_size,
         "tokenizer_mtime_ns": tokenizer_stat.st_mtime_ns,
+        "tokenizer_sha256": _sha256_file(tokenizer_path),
         "vocab_size": vocab_size,
         "dtype": "uint16",
     }

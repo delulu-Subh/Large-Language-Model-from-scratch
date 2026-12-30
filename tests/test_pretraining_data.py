@@ -75,3 +75,25 @@ def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
 def test_get_batch_rejects_unknown_split():
     with pytest.raises(ValueError, match="split must be"):
         train.get_batch("test", "cpu")
+
+
+def test_cache_signature_detects_tokenizer_content_change_with_same_metadata(
+    monkeypatch, tmp_path
+):
+    import os
+
+    _source, tokenizer, *_rest = configure_paths(monkeypatch, tmp_path)
+    tokenizer.write_bytes(b"tokenizer-a")
+    original = tokenizer.stat()
+    first = train._cache_signature(str(tokenizer), vocab_size=256)
+
+    tokenizer.write_bytes(b"tokenizer-b")
+    os.utime(
+        tokenizer,
+        ns=(original.st_atime_ns, original.st_mtime_ns),
+    )
+    second = train._cache_signature(str(tokenizer), vocab_size=256)
+
+    assert first["tokenizer_size_bytes"] == second["tokenizer_size_bytes"]
+    assert first["tokenizer_mtime_ns"] == second["tokenizer_mtime_ns"]
+    assert first["tokenizer_sha256"] != second["tokenizer_sha256"]
