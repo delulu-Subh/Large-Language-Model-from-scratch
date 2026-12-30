@@ -828,8 +828,14 @@ def train(resume: bool = False) -> None:
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
 
-        if GRAD_CLIP > 0:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), GRAD_CLIP)
+        # Check gradient finiteness even when clipping is disabled. An
+        # infinite limit preserves gradients while error_if_nonfinite still
+        # prevents a corrupted optimizer update.
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            GRAD_CLIP if GRAD_CLIP > 0 else math.inf,
+            error_if_nonfinite=True,
+        )
 
         optimizer.step()
 

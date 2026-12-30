@@ -103,6 +103,19 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
 
 
+def test_sft_gradient_clipping_rejects_non_finite_gradients():
+    model = torch.nn.Linear(2, 2)
+    model.weight.grad = torch.full_like(model.weight, float("inf"))
+    model.bias.grad = torch.zeros_like(model.bias)
+
+    with pytest.raises(RuntimeError, match="non-finite"):
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            1.0,
+            error_if_nonfinite=True,
+        )
+
+
 def test_sft_argument_validation_rejects_invalid_intervals_and_numbers():
     parser = build_parser()
     invalid_cases = [

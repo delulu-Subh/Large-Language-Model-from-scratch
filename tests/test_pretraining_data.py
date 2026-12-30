@@ -538,6 +538,19 @@ def test_overlapping_eval_and_save_intervals_still_save_worse_checkpoint(
             mps_backend.set_rng_state(mps_rng_state)
 
 
+def test_pretraining_gradient_clipping_rejects_non_finite_gradients():
+    model = torch.nn.Linear(2, 2)
+    model.weight.grad = torch.full_like(model.weight, float("nan"))
+    model.bias.grad = torch.zeros_like(model.bias)
+
+    with pytest.raises(RuntimeError, match="non-finite"):
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            float("inf"),
+            error_if_nonfinite=True,
+        )
+
+
 @pytest.mark.parametrize("initial_training_mode", [True, False])
 def test_estimate_loss_rejects_non_finite_loss_and_restores_model_mode(
     monkeypatch, initial_training_mode

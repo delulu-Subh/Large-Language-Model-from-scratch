@@ -322,7 +322,11 @@ def train(args: argparse.Namespace) -> None:
 
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            args.grad_clip,
+            error_if_nonfinite=True,
+        )
         optimizer.step()
 
         if step == 1 or step % args.log_interval == 0:
