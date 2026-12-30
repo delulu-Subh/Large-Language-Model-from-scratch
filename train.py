@@ -288,18 +288,18 @@ def prepare_data() -> int:
                 final_chunk = not text or total_chars >= MAX_DATA_CHARS
                 chunk_bytes = carry + text.encode("utf-8")
 
-                # Future bytes can only affect a merge that starts in the
-                # final max_token_bytes - 1 bytes already read. Encode the
-                # rolling buffer, emit tokens that end before that safe
-                # boundary, and carry the undecided raw bytes into the next
-                # iteration. At EOF (or the configured corpus limit), flush
-                # every remaining token. This matches one full-corpus encode.
+                # A future token can begin anywhere in the trailing
+                # max_token_bytes raw bytes and still extend into the next
+                # chunk. Keep that full suffix undecided; emit only tokens
+                # ending before the safe boundary. At EOF (or the configured
+                # corpus limit), flush every remaining token. This matches
+                # one full-corpus encode even for a maximum-length merge.
                 encoded_ids = tok.encode_bytes(chunk_bytes)
                 if final_chunk:
                     ids = encoded_ids
                     carry = b""
                 else:
-                    safe_end = max(0, len(chunk_bytes) - (max_token_bytes - 1))
+                    safe_end = max(0, len(chunk_bytes) - max_token_bytes)
                     consumed_bytes = 0
                     emit_count = 0
                     for token_id in encoded_ids:
