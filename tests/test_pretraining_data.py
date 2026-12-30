@@ -11,7 +11,10 @@ def configure_paths(monkeypatch, tmp_path):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     source = data_dir / "input.txt"
-    source.write_text(("the quick brown fox jumps over the lazy dog.\n" * 100), encoding="utf-8")
+    source.write_text(
+        ("the quick brown fox jumps over the lazy dog. café naïve 東京 🙂\n" * 100),
+        encoding="utf-8",
+    )
     tokenizer = tmp_path / "tokenizer.json"
     train_bin = data_dir / "train.bin"
     val_bin = data_dir / "val.bin"
