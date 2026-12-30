@@ -26,12 +26,15 @@ reserved tokenizer IDs yet; SFT must teach the model their meaning.
 
 ## Environment
 
-Python 3.10+ is recommended. Install the existing dependencies:
+Python 3.10+ is recommended. Install dependencies:
 
     python -m pip install -r requirements.txt
 
-Use the checkpoint and tokenizer that were trained together. The repository's
-current tracked pair is checkpoint_50mb.pt and tokenizer.json.
+The local examples default to checkpoint_50mb.pt and tokenizer.json because
+both are present in the repository. Matching vocabulary sizes do not prove that
+a checkpoint and tokenizer were trained together. Always use the exact
+tokenizer artifact that was used to train the selected checkpoint; the runtime
+checks vocabulary size but cannot establish tokenizer provenance.
 
 ## Run local chat
 
