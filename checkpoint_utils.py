@@ -3,13 +3,36 @@
 from __future__ import annotations
 
 import inspect
+import os
 import pickle
+import uuid
 from pathlib import Path
 from typing import Any
 
 import torch
 
 from model import GPT, GPTConfig
+
+
+
+def save_checkpoint_atomic(payload: dict[str, Any], path: str | Path) -> None:
+    """Write a checkpoint to a sibling temporary file, then atomically replace.
+
+    Keeping the temporary file in the destination directory ensures os.replace
+    stays on the same filesystem. Incomplete writes never replace the last
+    known-good checkpoint.
+    """
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(
+        f".{destination.name}.{uuid.uuid4().hex}.tmp"
+    )
+    try:
+        torch.save(payload, temporary)
+        os.replace(temporary, destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, Any]:

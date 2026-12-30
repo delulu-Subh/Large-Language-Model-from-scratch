@@ -200,7 +200,7 @@ def evaluate(
 def train(args: argparse.Namespace) -> None:
     from dataclasses import asdict
 
-    from checkpoint_utils import load_model_checkpoint
+    from checkpoint_utils import load_model_checkpoint, save_checkpoint_atomic
     from tokenizer import BPETokenizer
 
     random.seed(args.seed)
@@ -275,7 +275,7 @@ def train(args: argparse.Namespace) -> None:
             print(f"step {step:5d} | validation loss {val_loss:.4f}")
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                torch.save({
+                save_checkpoint_atomic({
                     "step": step,
                     "val_loss": val_loss,
                     "model": model.state_dict(),

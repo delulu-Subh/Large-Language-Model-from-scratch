@@ -13,7 +13,7 @@ import torch
 
 from model import GPT, GPTConfig
 from tokenizer import BPETokenizer
-from checkpoint_utils import read_checkpoint
+from checkpoint_utils import read_checkpoint, save_checkpoint_atomic
 
 
 # ===========================================================================
@@ -342,7 +342,7 @@ def save_checkpoint(
     step: int,
     val_loss: float,
 ) -> None:
-    torch.save({
+    save_checkpoint_atomic({
         "step": step,
         "val_loss": val_loss,
         "model": model.state_dict(),

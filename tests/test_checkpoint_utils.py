@@ -72,3 +72,38 @@ def test_resolves_application_config_dict():
         "train": {},
     })
     assert config.block_size == 64
+
+
+def test_atomic_checkpoint_save_can_be_loaded_and_leaves_no_temp_files(tmp_path):
+    from checkpoint_utils import save_checkpoint_atomic
+
+    config = GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    destination = tmp_path / "nested" / "checkpoint.pt"
+    save_checkpoint_atomic({
+        "model": model.state_dict(),
+        "config": {
+            "vocab_size": 256,
+            "block_size": 32,
+            "n_layer": 1,
+            "n_head": 1,
+            "n_embd": 8,
+            "dropout": 0.0,
+            "bias": True,
+        },
+        "step": 1,
+    }, destination)
+
+    loaded, metadata = load_model_checkpoint(destination, "cpu")
+    assert metadata["step"] == 1
+    assert loaded.config.block_size == 32
+    assert destination.is_file()
+    assert list(destination.parent.glob("*.tmp")) == []
+    assert list(destination.parent.glob(".*.tmp")) == []
