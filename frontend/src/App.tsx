@@ -165,12 +165,15 @@ export default function App() {
   const skipHistoryLoadRef = useRef<string | null>(null);
   const conversationListRequestRef = useRef(0);
   const conversationMessagesRequestRef = useRef(0);
+  const conversationQueryRef = useRef({ showArchived, search });
+  conversationQueryRef.current = { showArchived, search };
 
   const loadConversations = useCallback(async () => {
     const requestId = ++conversationListRequestRef.current;
+    const query = conversationQueryRef.current;
     try {
       const response = await fetch(
-        `/api/conversations?archived=${showArchived}&search=${encodeURIComponent(search)}`
+        `/api/conversations?archived=${query.showArchived}&search=${encodeURIComponent(query.search)}`
       );
       if (!response.ok) throw new Error(await readError(response));
       const rows: Conversation[] = await response.json();
@@ -182,7 +185,7 @@ export default function App() {
         setError(reason instanceof Error ? reason.message : "Could not load chat history.");
       }
     }
-  }, [showArchived, search]);
+  }, []);
 
   const loadModel = useCallback(async () => {
     try {
@@ -212,7 +215,7 @@ export default function App() {
       void loadConversations();
     }, search.trim() ? 180 : 0);
     return () => window.clearTimeout(timer);
-  }, [loadConversations, search]);
+  }, [loadConversations, search, showArchived]);
 
   useEffect(() => {
     void loadModel();
