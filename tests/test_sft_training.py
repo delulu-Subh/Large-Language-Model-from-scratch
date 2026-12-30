@@ -91,6 +91,10 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     assert fine_tuned.config.vocab_size == len(tokenizer)
     assert metadata["step"] in {1, 2}
     assert metadata["training"]["method"] == "assistant_only_sft"
+    from checkpoint_utils import sha256_file
+    assert metadata["training"]["dataset_sha256"] == sha256_file(dataset_path)
+    assert metadata["training"]["training_config"]["steps"] == 2
+    assert metadata["training"]["training_config"]["batch_size"] == 2
     assert metadata["training"]["train_conversations"] == 3
     assert metadata["training"]["validation_conversations"] == 1
     assert metadata["training"]["supervised_blocks"] >= 3

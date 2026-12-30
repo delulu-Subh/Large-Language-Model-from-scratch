@@ -270,6 +270,7 @@ def train(args: argparse.Namespace) -> None:
         )
 
     examples = read_jsonl(args.dataset)
+    dataset_sha256 = sha256_file(args.dataset)
     train_examples, val_examples = split_examples(
         examples, args.val_split, args.seed
     )
@@ -331,7 +332,20 @@ def train(args: argparse.Namespace) -> None:
                     "training": {
                         "method": "assistant_only_sft",
                         "dataset": str(Path(args.dataset)),
+                        "dataset_sha256": dataset_sha256,
                         "seed": args.seed,
+                        "training_config": {
+                            "steps": args.steps,
+                            "batch_size": args.batch_size,
+                            "learning_rate": args.learning_rate,
+                            "weight_decay": args.weight_decay,
+                            "grad_clip": args.grad_clip,
+                            "eval_interval": args.eval_interval,
+                            "eval_batches": args.eval_batches,
+                            "log_interval": args.log_interval,
+                            "val_split": args.val_split,
+                            "seed": args.seed,
+                        },
                         "train_conversations": len(train_examples),
                         "validation_conversations": len(val_examples),
                         "supervised_blocks": len(train_data),
