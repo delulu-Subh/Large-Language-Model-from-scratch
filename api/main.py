@@ -173,6 +173,11 @@ def create_app(
                 )
             except GeneratorExit:
                 raise
+            except ValueError as exc:
+                # Context-window and generation-setting validation errors are
+                # actionable for the user (for example, shorten the prompt).
+                logger.info("MiniGPT rejected a generation request: %s", exc)
+                yield _sse("error", {"message": str(exc)})
             except Exception:
                 logger.exception("MiniGPT generation failed")
                 yield _sse(

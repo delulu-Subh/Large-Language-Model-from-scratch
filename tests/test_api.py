@@ -662,3 +662,33 @@ def test_failed_edit_preserves_the_edited_prompt_for_retry(tmp_path):
             f"/api/conversations/{conversation_id}/messages"
         ).json()
         assert after_retry[-1]["content"] == "Edited answer."
+
+
+def test_generation_returns_actionable_context_error_and_keeps_prompt(tmp_path):
+    class ContextRejectingRuntime(FakeRuntime):
+        def stream_reply(self, messages, **settings):
+            raise ValueError(
+                "The system instructions and latest user message leave no room "
+                "for generation in the 64-token context window. Shorten the prompt."
+            )
+            yield "unreachable"
+
+    app = create_app(
+        runtime=ContextRejectingRuntime(),
+        db_path=tmp_path / "context-error.sqlite3",
+    )
+    with TestClient(app) as client:
+        conversation_id = client.post("/api/conversations").json()["id"]
+        response = client.post(
+            f"/api/conversations/{conversation_id}/messages",
+            json={"content": "A long prompt"},
+        )
+        frames = parse_sse_frames(response.text)
+        assert [event for event, _ in frames] == ["error"]
+        assert "Shorten the prompt" in frames[0][1]["message"]
+
+        messages = client.get(
+            f"/api/conversations/{conversation_id}/messages"
+        ).json()
+        assert len(messages) == 1
+        assert messages[0]["role"] == "user"
