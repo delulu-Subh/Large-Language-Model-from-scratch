@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import pickle
 from pathlib import Path
 from typing import Any
@@ -15,19 +16,29 @@ def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, A
     """Load tensor-only checkpoints, allow-listing the legacy GPTConfig class.
 
     Older project checkpoints stored a GPTConfig dataclass object. New
-    checkpoints store that configuration as a plain dictionary. We use
-    PyTorch's restricted weights-only loader in both cases.
+    checkpoints store that configuration as a plain dictionary. Checkpoints
+    are always loaded with PyTorch's restricted weights-only unpickler; this
+    function never falls back to unrestricted pickle deserialization.
     """
     checkpoint_path = Path(path)
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
-    kwargs = {"map_location": device}
     try:
-        return torch.load(checkpoint_path, weights_only=True, **kwargs)
-    except TypeError:
-        # Compatibility with PyTorch versions predating weights_only.
-        # Only load checkpoints obtained from this trusted project.
+        supports_weights_only = "weights_only" in inspect.signature(
+            torch.load
+        ).parameters
+    except (TypeError, ValueError):
+        supports_weights_only = False
+
+    if not supports_weights_only:
+        raise RuntimeError(
+            "This PyTorch version does not support safe weights_only checkpoint "
+            "loading. Upgrade PyTorch to a current supported version."
+        )
+
+    kwargs = {"map_location": device, "weights_only": True}
+    try:
         return torch.load(checkpoint_path, **kwargs)
     except pickle.UnpicklingError:
         safe_globals = getattr(torch.serialization, "safe_globals", None)
@@ -39,9 +50,7 @@ def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, A
             )
         try:
             with safe_globals([GPTConfig]):
-                return torch.load(
-                    checkpoint_path, weights_only=True, **kwargs
-                )
+                return torch.load(checkpoint_path, **kwargs)
         except Exception as exc:
             raise RuntimeError(
                 "Could not safely load this checkpoint. Verify that it was "

@@ -26,23 +26,12 @@ reserved tokenizer IDs yet; SFT must teach the model their meaning.
 
 ## Environment
 
-Python 3.10+ is recommended. Install dependencies:
+Python 3.10+ is recommended. Install the existing dependencies:
 
     python -m pip install -r requirements.txt
 
-The local examples default to checkpoint_50mb.pt and tokenizer.json because
-both are present in the repository. Matching vocabulary sizes do not prove that
-a checkpoint and tokenizer were trained together. Always use the exact
-tokenizer artifact that was used to train the selected checkpoint; the runtime
-checks vocabulary size but cannot establish tokenizer provenance.
-
-## Inspect the actual checkpoint and hardware
-
-Run this before choosing a larger model or training schedule:
-
-    python inspect_checkpoint.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json
-
-The report shows the checkpoint architecture, parameter count, tokenizer vocabulary compatibility, checkpoint metadata, and available CPU/GPU hardware. It loads the model on CPU and does not start training. Share the JSON report when planning the next training configuration; remove any local usernames or paths first if you publish it.
+Use the checkpoint and tokenizer that were trained together. The repository's
+current tracked pair is checkpoint_50mb.pt and tokenizer.json.
 
 ## Run local chat
 

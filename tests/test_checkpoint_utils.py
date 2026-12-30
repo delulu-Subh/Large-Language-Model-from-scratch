@@ -1,7 +1,7 @@
 import torch
 
-from checkpoint_utils import read_checkpoint, resolve_config
-from model import GPTConfig
+from checkpoint_utils import load_model_checkpoint, read_checkpoint, resolve_config
+from model import GPT, GPTConfig
 
 
 def test_reads_legacy_checkpoint_with_allowlisted_config(tmp_path):
@@ -13,12 +13,34 @@ def test_reads_legacy_checkpoint_with_allowlisted_config(tmp_path):
         n_embd=8,
         dropout=0.0,
     )
+    model = GPT(config)
     path = tmp_path / "legacy.pt"
-    torch.save({"model": {"weight": torch.ones(1)}, "config": config}, path)
+    torch.save({"model": model.state_dict(), "config": config, "step": 4}, path)
 
     checkpoint = read_checkpoint(path, "cpu")
     assert isinstance(checkpoint["config"], GPTConfig)
     assert checkpoint["config"].block_size == 32
+
+
+def test_loads_legacy_checkpoint_end_to_end(tmp_path):
+    config = GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    )
+    original = GPT(config)
+    path = tmp_path / "legacy.pt"
+    torch.save({"model": original.state_dict(), "config": config, "step": 9}, path)
+
+    loaded, metadata = load_model_checkpoint(path, "cpu")
+    assert loaded.config.block_size == 32
+    assert metadata["step"] == 9
+    assert not loaded.training
+    for name, tensor in original.state_dict().items():
+        assert torch.equal(tensor, loaded.state_dict()[name])
 
 
 def test_resolves_plain_dictionary_config():
@@ -33,3 +55,20 @@ def test_resolves_plain_dictionary_config():
     })
     assert isinstance(config, GPTConfig)
     assert config.vocab_size == 512
+
+
+def test_resolves_application_config_dict():
+    config = resolve_config({
+        "preset": "custom",
+        "model": {
+            "vocab_size": 512,
+            "block_size": 64,
+            "n_layer": 2,
+            "n_head": 2,
+            "n_embd": 16,
+            "dropout": 0.0,
+            "bias": True,
+        },
+        "train": {},
+    })
+    assert config.block_size == 64
