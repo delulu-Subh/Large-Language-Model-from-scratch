@@ -452,21 +452,28 @@ def get_lr(step: int) -> float:
 
 @torch.no_grad()
 def estimate_loss(model: GPT, device: str) -> dict[str, float]:
+    was_training = model.training
     model.eval()
     out = {}
 
-    for split in ("train", "val"):
-        losses = torch.zeros(EVAL_ITERS)
+    try:
+        for split in ("train", "val"):
+            losses = torch.zeros(EVAL_ITERS)
 
-        for k in range(EVAL_ITERS):
-            x, y = get_batch(split, device)
-            _, loss = model(x, targets=y)
-            losses[k] = loss.item()
+            for k in range(EVAL_ITERS):
+                x, y = get_batch(split, device)
+                _, loss = model(x, targets=y)
+                if loss is None or not torch.isfinite(loss).all():
+                    raise RuntimeError(
+                        f"{split} loss became non-finite during evaluation"
+                    )
+                losses[k] = loss.item()
 
-        out[split] = losses.mean().item()
+            out[split] = losses.mean().item()
 
-    model.train()
-    return out
+        return out
+    finally:
+        model.train(was_training)
 
 
 # ===========================================================================
@@ -784,6 +791,10 @@ def train(resume: bool = False) -> None:
 
         x, y = get_batch("train", DEVICE)
         _, loss = model(x, targets=y)
+        if loss is None or not torch.isfinite(loss).all():
+            raise RuntimeError(
+                f"Training loss became non-finite at step {step}"
+            )
 
         optimizer.zero_grad(set_to_none=True)
         loss.backward()

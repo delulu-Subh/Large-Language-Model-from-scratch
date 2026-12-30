@@ -538,6 +538,40 @@ def test_overlapping_eval_and_save_intervals_still_save_worse_checkpoint(
             mps_backend.set_rng_state(mps_rng_state)
 
 
+@pytest.mark.parametrize("initial_training_mode", [True, False])
+def test_estimate_loss_rejects_non_finite_loss_and_restores_model_mode(
+    monkeypatch, initial_training_mode
+):
+    class NonFiniteLossModel:
+        def __init__(self):
+            self.training = initial_training_mode
+
+        def eval(self):
+            self.training = False
+
+        def train(self, mode=True):
+            self.training = mode
+
+        def __call__(self, inputs, targets=None):
+            return torch.zeros((1, 1, 2)), torch.tensor(float("nan"))
+
+    monkeypatch.setattr(train, "EVAL_ITERS", 1)
+    monkeypatch.setattr(
+        train,
+        "get_batch",
+        lambda split, device: (
+            torch.zeros((1, 1), dtype=torch.long),
+            torch.zeros((1, 1), dtype=torch.long),
+        ),
+    )
+    model = NonFiniteLossModel()
+
+    with pytest.raises(RuntimeError, match="train loss became non-finite"):
+        train.estimate_loss(model, "cpu")
+
+    assert model.training is initial_training_mode
+
+
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
     _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
         monkeypatch, tmp_path
