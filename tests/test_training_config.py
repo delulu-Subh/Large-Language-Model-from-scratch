@@ -194,3 +194,12 @@ def test_config_rejects_non_finite_optimizer_values():
     ]:
         with pytest.raises(ValueError, match=expected):
             get_config(parser.parse_args(arguments))
+
+
+def test_config_rejects_vocab_size_that_overflows_uint16_cache():
+    parser = build_arg_parser()
+    with pytest.raises(ValueError, match="unsigned 16-bit IDs"):
+        get_config(parser.parse_args(["--vocab_size", "65537"]))
+
+    maximum = get_config(parser.parse_args(["--vocab_size", "65536"]))
+    assert maximum.model.vocab_size == 65536

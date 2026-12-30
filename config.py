@@ -170,10 +170,10 @@ class Config:
                 f"n_head={m.n_embd // (m.n_embd // m.n_head)}."
             )
 
-        if m.vocab_size <= 256:
+        if not 256 < m.vocab_size <= 65_536:
             raise ValueError(
-                f"vocab_size ({m.vocab_size}) must be > 256 "
-                f"(the tokenizer always starts with 256 base byte tokens)."
+                f"vocab_size ({m.vocab_size}) must be between 257 and 65,536 "
+                "because pretraining token caches use unsigned 16-bit IDs."
             )
 
         if m.block_size < 8:
