@@ -31,6 +31,8 @@ Usage:
 from array import array
 import heapq
 import json
+import os
+import uuid
 import re
 from collections import defaultdict
 
@@ -404,8 +406,18 @@ class BPETokenizer:
             "vocab": vocab_list,
         }
 
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        destination = os.path.abspath(path)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        temporary = f"{destination}.{uuid.uuid4().hex}.tmp"
+        try:
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, destination)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
 
         print(f"Tokenizer saved to {path}")
 

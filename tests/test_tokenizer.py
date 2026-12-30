@@ -137,3 +137,25 @@ def test_saved_vocab_size_is_actual_size_when_corpus_runs_out_of_pairs(tmp_path)
     tokenizer.save(str(path))
     loaded = BPETokenizer.load(str(path))
     assert loaded.vocab_size == len(loaded)
+
+
+
+def test_atomic_tokenizer_save_failure_preserves_previous_file(tmp_path, monkeypatch):
+    import os
+    import pytest
+    import tokenizer as tokenizer_module
+
+    path = tmp_path / "tokenizer.json"
+    path.write_text('{"known_good": true}', encoding="utf-8")
+    bpe = BPETokenizer()
+    bpe.train("simple tokenizer data " * 20, vocab_size=280)
+
+    def fail_replace(source, destination):
+        raise OSError("simulated tokenizer replace failure")
+
+    monkeypatch.setattr(tokenizer_module.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="simulated tokenizer replace failure"):
+        bpe.save(str(path))
+
+    assert path.read_text(encoding="utf-8") == '{"known_good": true}'
+    assert list(tmp_path.glob("tokenizer.json.*.tmp")) == []
