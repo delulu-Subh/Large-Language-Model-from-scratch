@@ -26,3 +26,11 @@ def test_tracked_checkpoint_and_tokenizer_load_together_on_cpu():
     # may predate that metadata; in that case it remains explicitly unverified.
     verified = validate_tokenizer_checkpoint(tokenizer_path, checkpoint)
     assert isinstance(verified, bool)
+
+
+
+def test_docker_build_context_excludes_generated_checkpoints_but_keeps_base_model():
+    dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+    assert "*.pt" in dockerignore
+    assert "!checkpoint_50mb.pt" in dockerignore
