@@ -182,3 +182,15 @@ def test_config_rejects_invalid_optimizer_and_generation_settings():
     for arguments, expected_error in invalid_cases:
         with pytest.raises(ValueError, match=expected_error):
             get_config(parser.parse_args(arguments))
+
+
+def test_config_rejects_non_finite_optimizer_values():
+    parser = build_arg_parser()
+    for arguments, expected in [
+        (["--lr", "nan"], "learning rate must be finite"),
+        (["--weight_decay", "inf"], "weight decay must be finite"),
+        (["--beta1", "nan"], "AdamW beta1 must be finite"),
+        (["--min_lr", "nan"], "minimum learning rate must be finite"),
+    ]:
+        with pytest.raises(ValueError, match=expected):
+            get_config(parser.parse_args(arguments))

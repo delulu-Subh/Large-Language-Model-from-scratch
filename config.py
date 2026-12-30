@@ -182,6 +182,18 @@ class Config:
             raise ValueError("dropout must be in the interval [0, 1)")
         if t.batch_size < 1 or t.max_iters < 1:
             raise ValueError("batch_size and max_iters must be positive")
+        finite_values = {
+            "learning rate": t.lr,
+            "minimum learning rate": t.min_lr,
+            "weight decay": t.weight_decay,
+            "gradient clipping norm": t.grad_clip,
+            "AdamW beta1": t.beta1,
+            "AdamW beta2": t.beta2,
+            "generation temperature": self.generate.temperature,
+        }
+        for name, value in finite_values.items():
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
         if t.weight_decay < 0:
             raise ValueError("weight_decay cannot be negative")
         if t.grad_clip <= 0:
