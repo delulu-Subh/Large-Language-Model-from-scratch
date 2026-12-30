@@ -140,7 +140,7 @@ def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
 
     assert report["model"]["parameters"] == model.num_parameters()
     assert report["evaluation"]["examples"] == 2
-    assert report["evaluation"]["decoding"]["strategy"] == "greedy"
+    assert report["evaluation"]["decoding"]["strategy"] == "greedy_argmax"
     assert set(report["evaluation"]["by_category"]) == {"factual", "definitions"}
     assert len(report["results"]) == 2
     assert all(
