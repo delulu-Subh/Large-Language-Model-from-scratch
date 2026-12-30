@@ -376,12 +376,17 @@ def test_zero_pretraining_seed_does_not_reset_numpy_or_torch_rng():
     finally:
         np.random.set_state(original_numpy_state)
         torch.set_rng_state(original_torch_state)
+        if original_cuda_states is not None:
+            torch.cuda.set_rng_state_all(original_cuda_states)
 
 def test_positive_pretraining_seed_reinitializes_numpy_and_torch_rng():
     import numpy as np
 
     original_numpy_state = np.random.get_state()
     original_torch_state = torch.get_rng_state()
+    original_cuda_states = (
+        torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    )
     try:
         train.seed_training_rng(419)
         expected_numpy = np.random.randint(0, 2**31, size=8).tolist()
