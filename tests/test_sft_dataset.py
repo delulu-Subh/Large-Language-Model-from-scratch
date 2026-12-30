@@ -1,5 +1,6 @@
 import torch
 
+from chat_format import encode_messages
 from sft import AssistantOnlySFTDataset
 
 
@@ -59,10 +60,16 @@ def test_long_conversation_uses_overlapping_context_windows():
     dataset = AssistantOnlySFTDataset(examples, Tokenizer(), block_size=block_size)
 
     assert len(dataset) > 2
+    total_supervised_tokens = 0
     for input_ids, labels in dataset:
         assert input_ids.shape == (block_size,)
         assert labels.shape == (block_size,)
         assert torch.all(labels[labels != -100] >= 0)
+        total_supervised_tokens += int((labels != -100).sum().item())
+
+    encoded, supervised = encode_messages(Tokenizer(), examples[0]["messages"])
+    expected_targets = sum(supervised[1:])
+    assert total_supervised_tokens == expected_targets
 
 
 def test_conversation_validation_split_is_deterministic_and_disjoint():

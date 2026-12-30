@@ -56,6 +56,15 @@ class AssistantOnlySFTDataset(Dataset):
                 target_ids = token_ids[start + 1 : stop]
                 target_mask = supervised[start + 1 : stop]
 
+                # Keep the preceding half-window as model context, but do not
+                # count its targets again. Every assistant target therefore
+                # contributes to the SFT objective exactly once.
+                if start > 0:
+                    overlap = block_size - stride
+                    target_mask[:min(overlap, len(target_mask))] = [
+                        False
+                    ] * min(overlap, len(target_mask))
+
                 if not any(target_mask):
                     continue
 
