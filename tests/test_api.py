@@ -236,6 +236,10 @@ def test_edit_user_message_truncates_later_turns_and_regenerates(tmp_path):
         ).json()
         assert [message["role"] for message in after_edit] == ["user", "assistant"]
         assert after_edit[0]["content"] == "Corrected question"
+        updated_conversation = client.get(
+            f"/api/conversations/{conversation_id}"
+        ).json()
+        assert updated_conversation["title"] == "Corrected question"
 
         regenerated = client.post(
             f"/api/conversations/{conversation_id}/regenerate",

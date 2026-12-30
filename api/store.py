@@ -235,14 +235,27 @@ class SQLiteConversationStore:
                 """,
                 (conversation_id, row["rowid"]),
             )
+            conversation = connection.execute(
+                "SELECT title FROM conversations WHERE id = ?",
+                (conversation_id,),
+            ).fetchone()
+            old_auto_title = " ".join(row["content"].split())[:60] or "New chat"
+            new_auto_title = " ".join(content.split())[:60] or "New chat"
+
             connection.execute(
                 "UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?",
                 (content, message_id, conversation_id),
             )
-            connection.execute(
-                "UPDATE conversations SET updated_at = ? WHERE id = ?",
-                (_now(), conversation_id),
-            )
+            if conversation and conversation["title"] == old_auto_title:
+                connection.execute(
+                    "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                    (new_auto_title, _now(), conversation_id),
+                )
+            else:
+                connection.execute(
+                    "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                    (_now(), conversation_id),
+                )
             updated = connection.execute(
                 "SELECT * FROM messages WHERE id = ?", (message_id,)
             ).fetchone()
