@@ -54,7 +54,10 @@ The frontend requires Node.js 20 or newer.
 The tracked checkpoint and tokenizer are checkpoint_50mb.pt and
 tokenizer.json. Their vocabulary size must match. Use the tokenizer that was
 trained with the selected checkpoint; a matching vocabulary size alone does
-not establish that two artifacts came from the same training run.
+not establish that two artifacts came from the same training run. New
+pretraining and SFT checkpoints record the exact tokenizer-file SHA-256; the
+CLI, API, evaluator, and inspector verify it. Legacy checkpoints without a
+fingerprint remain loadable but are explicitly reported as unverified.
 
 ## Inspect the model and hardware
 

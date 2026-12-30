@@ -1,6 +1,12 @@
 import torch
 
-from checkpoint_utils import load_model_checkpoint, read_checkpoint, resolve_config
+from checkpoint_utils import (
+    load_model_checkpoint,
+    read_checkpoint,
+    resolve_config,
+    sha256_file,
+    validate_tokenizer_checkpoint,
+)
 from model import GPT, GPTConfig
 
 
@@ -152,3 +158,23 @@ def test_reads_legacy_checkpoint_when_only_add_safe_globals_is_available(
     checkpoint = read_checkpoint(path, "cpu")
     assert isinstance(checkpoint["config"], GPTConfig)
     assert checkpoint["step"] == 12
+
+
+def test_tokenizer_fingerprint_accepts_matching_bytes_and_rejects_mismatch(tmp_path):
+    import pytest
+
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"vocab": "paired"}', encoding="utf-8")
+    checkpoint = {"tokenizer_sha256": sha256_file(tokenizer_path)}
+
+    assert validate_tokenizer_checkpoint(tokenizer_path, checkpoint) is True
+
+    tokenizer_path.write_text('{"vocab": "different"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match this checkpoint"):
+        validate_tokenizer_checkpoint(tokenizer_path, checkpoint)
+
+
+def test_legacy_checkpoint_without_tokenizer_fingerprint_is_unverified(tmp_path):
+    tokenizer_path = tmp_path / "legacy-tokenizer.json"
+    tokenizer_path.write_text('{"vocab": "legacy"}', encoding="utf-8")
+    assert validate_tokenizer_checkpoint(tokenizer_path, {"step": 10}) is False

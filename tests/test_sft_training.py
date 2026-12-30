@@ -93,3 +93,6 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path):
     assert metadata["training"]["train_conversations"] == 3
     assert metadata["training"]["validation_conversations"] == 1
     assert metadata["training"]["supervised_blocks"] >= 3
+    from checkpoint_utils import sha256_file, validate_tokenizer_checkpoint
+    assert metadata["tokenizer_sha256"] == sha256_file(tokenizer_path)
+    assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True

@@ -52,6 +52,7 @@ def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path):
     assert info["name"] == "MiniGPT"
     assert info["status"] == "ready"
     assert info["external_llm"] is False
+    assert info["tokenizer_fingerprint_verified"] is False
     assert info["instruction_tuned"] is False
     assert info["training_method"] == "pretraining"
     assert info["checkpoint_step"] == 12
