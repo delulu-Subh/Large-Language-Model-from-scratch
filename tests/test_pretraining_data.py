@@ -268,6 +268,78 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
 
 
 
+def test_capture_and_restore_mps_rng_state(monkeypatch):
+    from types import SimpleNamespace
+
+    expected_state = torch.tensor([1, 3, 5, 7], dtype=torch.uint8)
+    restored_states = []
+    fake_mps = SimpleNamespace(
+        get_rng_state=lambda: expected_state.clone(),
+        set_rng_state=lambda state: restored_states.append(state.clone()),
+    )
+    monkeypatch.setattr(torch, "mps", fake_mps, raising=False)
+
+    backend_settings = getattr(torch.backends, "mps", None)
+    if backend_settings is None:
+        monkeypatch.setattr(
+            torch.backends,
+            "mps",
+            SimpleNamespace(is_available=lambda: True),
+            raising=False,
+        )
+    else:
+        monkeypatch.setattr(backend_settings, "is_available", lambda: True)
+
+    captured = train.capture_rng_state()
+    assert torch.equal(captured["torch_mps"], expected_state)
+
+    assert train.restore_rng_state(captured) is True
+    assert len(restored_states) == 1
+    assert torch.equal(restored_states[0], expected_state)
+
+
+def test_mps_rng_state_is_portable_to_cpu_only_runtime(monkeypatch):
+    from types import SimpleNamespace
+
+    expected_state = torch.tensor([2, 4, 6, 8], dtype=torch.uint8)
+    monkeypatch.setattr(
+        torch,
+        "mps",
+        SimpleNamespace(
+            get_rng_state=lambda: expected_state,
+            set_rng_state=lambda _state: pytest.fail(
+                "MPS RNG must not be restored when MPS is unavailable"
+            ),
+        ),
+        raising=False,
+    )
+
+    backend_settings = getattr(torch.backends, "mps", None)
+    if backend_settings is None:
+        monkeypatch.setattr(
+            torch.backends,
+            "mps",
+            SimpleNamespace(is_available=lambda: False),
+            raising=False,
+        )
+    else:
+        monkeypatch.setattr(backend_settings, "is_available", lambda: False)
+
+    state = {
+        "numpy": {
+            "bit_generator": "MT19937",
+            "keys": np.random.get_state()[1].astype(np.uint32).tolist(),
+            "position": int(np.random.get_state()[2]),
+            "has_gauss": int(np.random.get_state()[3]),
+            "cached_gaussian": float(np.random.get_state()[4]),
+        },
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": [],
+        "torch_mps": expected_state,
+    }
+    assert train.restore_rng_state(state) is True
+
+
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
     _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
         monkeypatch, tmp_path

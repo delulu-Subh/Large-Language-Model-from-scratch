@@ -488,9 +488,26 @@ def seed_training_rng(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _available_mps_rng_backend():
+    """Return the MPS RNG API only when this process can use an MPS device."""
+    backend = getattr(torch, "mps", None)
+    backend_settings = getattr(torch.backends, "mps", None)
+    is_available = getattr(backend_settings, "is_available", None)
+    if (
+        backend is None
+        or not callable(is_available)
+        or not is_available()
+        or not callable(getattr(backend, "get_rng_state", None))
+        or not callable(getattr(backend, "set_rng_state", None))
+    ):
+        return None
+    return backend
+
+
 def capture_rng_state() -> dict:
-    """Capture serializable NumPy and PyTorch RNG states for exact resume."""
+    """Capture serializable NumPy and accelerator RNG states for exact resume."""
     numpy_name, numpy_keys, numpy_position, has_gauss, cached_gaussian = np.random.get_state()
+    mps_backend = _available_mps_rng_backend()
     return {
         "numpy": {
             "bit_generator": str(numpy_name),
@@ -504,6 +521,11 @@ def capture_rng_state() -> dict:
             torch.cuda.get_rng_state_all()
             if torch.cuda.is_available()
             else []
+        ),
+        "torch_mps": (
+            mps_backend.get_rng_state()
+            if mps_backend is not None
+            else None
         ),
     }
 
@@ -535,6 +557,11 @@ def restore_rng_state(state: dict | None) -> bool:
         and all(isinstance(item, torch.Tensor) for item in cuda_states)
     ):
         torch.cuda.set_rng_state_all([item.cpu() for item in cuda_states])
+
+    mps_state = state.get("torch_mps")
+    mps_backend = _available_mps_rng_backend()
+    if isinstance(mps_state, torch.Tensor) and mps_backend is not None:
+        mps_backend.set_rng_state(mps_state.cpu())
 
     return True
 
