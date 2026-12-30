@@ -141,6 +141,7 @@ export default function App() {
     setActiveId(null);
     setMessages([]);
     setInput("");
+    setEditingMessageId(null);
     setError("");
     setSidebarOpen(false);
     textareaRef.current?.focus();
@@ -212,6 +213,8 @@ export default function App() {
     if (loading) return;
     setActiveId(id);
     setSidebarOpen(false);
+    setEditingMessageId(null);
+    setInput("");
     setError("");
   };
 
@@ -517,6 +520,8 @@ export default function App() {
       if (activeId === conversation.id) {
         setActiveId(null);
         setMessages([]);
+        setInput("");
+        setEditingMessageId(null);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Delete failed.");
