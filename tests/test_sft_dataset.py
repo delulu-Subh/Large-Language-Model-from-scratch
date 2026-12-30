@@ -41,3 +41,50 @@ def test_dataset_requires_assistant_targets():
         assert "No assistant training targets" in str(exc)
     else:
         raise AssertionError("Expected an error for user-only data")
+
+
+
+def test_validation_is_repeatable_and_restores_model_mode():
+    from model import GPT, GPTConfig
+    from sft import evaluate
+
+    class ByteTokenizer:
+        def encode(self, text: str) -> list[int]:
+            return list(text.encode("utf-8"))
+
+    examples = [
+        {
+            "messages": [
+                {"role": "user", "content": "2 + 2?"},
+                {"role": "assistant", "content": "4"},
+            ]
+        },
+        {
+            "messages": [
+                {"role": "user", "content": "Capital of France?"},
+                {"role": "assistant", "content": "Paris."},
+            ]
+        },
+        {
+            "messages": [
+                {"role": "user", "content": "Name a primary color."},
+                {"role": "assistant", "content": "Blue."},
+            ]
+        },
+    ]
+    dataset = AssistantOnlySFTDataset(examples, ByteTokenizer(), block_size=128)
+    model = GPT(GPTConfig(
+        vocab_size=256,
+        block_size=128,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.2,
+    ))
+    model.train()
+
+    first = evaluate(model, dataset, batch_size=2, eval_batches=10, device=torch.device("cpu"))
+    second = evaluate(model, dataset, batch_size=2, eval_batches=10, device=torch.device("cpu"))
+
+    assert first == second
+    assert model.training
