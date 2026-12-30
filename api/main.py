@@ -140,9 +140,8 @@ def create_app(
         conversation_id: str,
         request: GenerationSettings,
         history: list[dict[str, str]],
-        rollback_message_id: str | None,
     ) -> StreamingResponse:
-        """Stream a generated assistant turn and roll back an incomplete user turn."""
+        """Stream a generated assistant turn while preserving the user's prompt."""
         def event_stream() -> Iterator[str]:
             generated: list[str] = []
             completed = False
@@ -181,14 +180,9 @@ def create_app(
                     {"message": "Generation failed. Check the local model and server logs."},
                 )
             finally:
-                try:
-                    if not completed and rollback_message_id is not None:
-                        store.delete_message(conversation_id, rollback_message_id)
-                finally:
-                    # Also release from the generator path: some ASGI servers
-                    # do not execute a response background task after a client
-                    # disconnect has raised an exception.
-                    release_conversation(conversation_id)
+                # Also release from the generator path: some ASGI servers do
+                # not execute a response background task after a disconnect.
+                release_conversation(conversation_id)
 
         return StreamingResponse(
             event_stream(),
@@ -351,7 +345,6 @@ def create_app(
                 conversation_id,
                 request,
                 history,
-                None,
             )
         except Exception:
             release_conversation(conversation_id)
@@ -399,7 +392,7 @@ def create_app(
                 ],
             ]
             return stream_generation(
-                active, conversation_id, request, history, None
+                active, conversation_id, request, history
             )
         except Exception:
             release_conversation(conversation_id)
@@ -462,7 +455,7 @@ def create_app(
                 ],
             ]
             return stream_generation(
-                active, conversation_id, request, history, None
+                active, conversation_id, request, history
             )
         except Exception:
             release_conversation(conversation_id)
