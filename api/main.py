@@ -11,7 +11,7 @@ from threading import Lock
 from typing import Any, Iterator
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
@@ -255,6 +255,28 @@ def create_app(
         if store.get_conversation(conversation_id) is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return store.list_messages(conversation_id)
+
+    @application.get("/api/conversations/{conversation_id}/export")
+    def export_conversation(conversation_id: str) -> JSONResponse:
+        """Download a complete conversation as a portable JSON document."""
+        conversation = store.get_conversation(conversation_id)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        payload = {
+            "format": "minigpt-conversation",
+            "format_version": 1,
+            "conversation": conversation,
+            "messages": store.list_messages(conversation_id),
+        }
+        return JSONResponse(
+            content=payload,
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="minigpt-conversation-{conversation_id}.json"'
+                )
+            },
+        )
 
     @application.patch("/api/conversations/{conversation_id}")
     def rename_conversation(
