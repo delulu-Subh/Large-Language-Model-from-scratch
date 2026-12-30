@@ -255,10 +255,18 @@ class Config:
             "manifest": manifest_path,
         }
         staging_paths = {
-            "token_cache_staging": f"{resolved_paths['train_bin']}.all.tmp",
-            "train_cache_staging": f"{resolved_paths['train_bin']}.tmp",
-            "val_cache_staging": f"{resolved_paths['val_bin']}.tmp",
-            "manifest_staging": f"{manifest_path}.tmp",
+            "token_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.train_bin}.all.tmp").expanduser().resolve())
+            ),
+            "train_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.train_bin}.tmp").expanduser().resolve())
+            ),
+            "val_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.val_bin}.tmp").expanduser().resolve())
+            ),
+            "manifest_staging": os.path.normcase(
+                str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json.tmp").resolve())
+            ),
         }
         all_paths.update(staging_paths)
 
