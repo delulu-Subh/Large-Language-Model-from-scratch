@@ -7,10 +7,12 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from api.runtime import MiniGPTRuntime
@@ -56,6 +58,19 @@ def create_app(
         "MINIGPT_DB_PATH", "instance/minigpt.sqlite3"
     )
     store = SQLiteConversationStore(database)
+    conversation_lock = Lock()
+    busy_conversations: set[str] = set()
+
+    def acquire_conversation(conversation_id: str) -> bool:
+        with conversation_lock:
+            if conversation_id in busy_conversations:
+                return False
+            busy_conversations.add(conversation_id)
+            return True
+
+    def release_conversation(conversation_id: str) -> None:
+        with conversation_lock:
+            busy_conversations.discard(conversation_id)
 
     model_checkpoint = checkpoint_path or os.getenv(
         "MINIGPT_CHECKPOINT", "checkpoint_50mb.pt"
@@ -157,6 +172,7 @@ def create_app(
         return StreamingResponse(
             event_stream(),
             media_type="text/event-stream",
+            background=BackgroundTask(release_conversation, conversation_id),
             headers={
                 "Cache-Control": "no-cache",
                 "X-Accel-Buffering": "no",
@@ -237,33 +253,42 @@ def create_app(
         content = request.content.strip()
         if not content:
             raise HTTPException(status_code=422, detail="Message cannot be blank")
+        if not acquire_conversation(conversation_id):
+            raise HTTPException(
+                status_code=409,
+                detail="A response is already being generated for this conversation",
+            )
 
-        previous_messages = store.list_messages(conversation_id)
-        pending_user_message = store.add_message(
-            conversation_id, "user", content
-        )
-        if not previous_messages:
-            store.update_title_from_first_message(conversation_id, content)
+        try:
+            previous_messages = store.list_messages(conversation_id)
+            pending_user_message = store.add_message(
+                conversation_id, "user", content
+            )
+            if not previous_messages:
+                store.update_title_from_first_message(conversation_id, content)
 
-        system_prompt = getattr(
-            active, "system_prompt",
-            "You are MiniGPT, a concise and careful conversational assistant.",
-        )
-        history = [
-            {"role": "system", "content": system_prompt},
-            *[
-                {"role": message["role"], "content": message["content"]}
-                for message in previous_messages
-            ],
-            {"role": "user", "content": content},
-        ]
-        return stream_generation(
-            active,
-            conversation_id,
-            request,
-            history,
-            pending_user_message["id"],
-        )
+            system_prompt = getattr(
+                active, "system_prompt",
+                "You are MiniGPT, a concise and careful conversational assistant.",
+            )
+            history = [
+                {"role": "system", "content": system_prompt},
+                *[
+                    {"role": message["role"], "content": message["content"]}
+                    for message in previous_messages
+                ],
+                {"role": "user", "content": content},
+            ]
+            return stream_generation(
+                active,
+                conversation_id,
+                request,
+                history,
+                pending_user_message["id"],
+            )
+        except Exception:
+            release_conversation(conversation_id)
+            raise
 
     @application.patch(
         "/api/conversations/{conversation_id}/messages/{message_id}"
@@ -280,28 +305,37 @@ def create_app(
         content = request.content.strip()
         if not content:
             raise HTTPException(status_code=422, detail="Message cannot be blank")
-
-        edited = store.edit_user_message(conversation_id, message_id, content)
-        if edited is None:
+        if not acquire_conversation(conversation_id):
             raise HTTPException(
-                status_code=404,
-                detail="User message not found in this conversation",
+                status_code=409,
+                detail="A response is already being generated for this conversation",
             )
 
-        system_prompt = getattr(
-            active, "system_prompt",
-            "You are MiniGPT, a concise and careful conversational assistant.",
-        )
-        history = [
-            {"role": "system", "content": system_prompt},
-            *[
-                {"role": message["role"], "content": message["content"]}
-                for message in store.list_messages(conversation_id)
-            ],
-        ]
-        return stream_generation(
-            active, conversation_id, request, history, edited["id"]
-        )
+        try:
+            edited = store.edit_user_message(conversation_id, message_id, content)
+            if edited is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="User message not found in this conversation",
+                )
+
+            system_prompt = getattr(
+                active, "system_prompt",
+                "You are MiniGPT, a concise and careful conversational assistant.",
+            )
+            history = [
+                {"role": "system", "content": system_prompt},
+                *[
+                    {"role": message["role"], "content": message["content"]}
+                    for message in store.list_messages(conversation_id)
+                ],
+            ]
+            return stream_generation(
+                active, conversation_id, request, history, edited["id"]
+            )
+        except Exception:
+            release_conversation(conversation_id)
+            raise
 
     @application.post("/api/conversations/{conversation_id}/regenerate")
     def regenerate_response(
@@ -311,40 +345,49 @@ def create_app(
         active = require_runtime()
         if store.get_conversation(conversation_id) is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
-
-        messages = store.list_messages(conversation_id)
-        if (
-            len(messages) < 2
-            or messages[-1]["role"] != "assistant"
-            or messages[-2]["role"] != "user"
-        ):
+        if not acquire_conversation(conversation_id):
             raise HTTPException(
                 status_code=409,
-                detail="The conversation has no completed assistant response to regenerate",
+                detail="A response is already being generated for this conversation",
             )
 
-        last_user_id = messages[-2]["id"]
-        last_assistant_id = messages[-1]["id"]
-        if not store.delete_message(conversation_id, last_assistant_id):
-            raise HTTPException(
-                status_code=409,
-                detail="The previous assistant response could not be removed",
-            )
+        try:
+            messages = store.list_messages(conversation_id)
+            if (
+                len(messages) < 2
+                or messages[-1]["role"] != "assistant"
+                or messages[-2]["role"] != "user"
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The conversation has no completed assistant response to regenerate",
+                )
 
-        system_prompt = getattr(
-            active, "system_prompt",
-            "You are MiniGPT, a concise and careful conversational assistant.",
-        )
-        history = [
-            {"role": "system", "content": system_prompt},
-            *[
-                {"role": message["role"], "content": message["content"]}
-                for message in messages[:-1]
-            ],
-        ]
-        return stream_generation(
-            active, conversation_id, request, history, last_user_id
-        )
+            last_user_id = messages[-2]["id"]
+            last_assistant_id = messages[-1]["id"]
+            if not store.delete_message(conversation_id, last_assistant_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The previous assistant response could not be removed",
+                )
+
+            system_prompt = getattr(
+                active, "system_prompt",
+                "You are MiniGPT, a concise and careful conversational assistant.",
+            )
+            history = [
+                {"role": "system", "content": system_prompt},
+                *[
+                    {"role": message["role"], "content": message["content"]}
+                    for message in messages[:-1]
+                ],
+            ]
+            return stream_generation(
+                active, conversation_id, request, history, last_user_id
+            )
+        except Exception:
+            release_conversation(conversation_id)
+            raise
 
     frontend_dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if frontend_dist.is_dir():
