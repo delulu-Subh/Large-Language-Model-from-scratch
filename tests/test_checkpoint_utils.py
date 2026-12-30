@@ -126,3 +126,29 @@ def test_atomic_save_failure_preserves_previous_checkpoint(tmp_path, monkeypatch
 
     assert destination.read_bytes() == original
     assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_reads_legacy_checkpoint_when_only_add_safe_globals_is_available(
+    tmp_path, monkeypatch
+):
+    import torch
+
+    config = GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    )
+    path = tmp_path / "legacy-add-safe-globals.pt"
+    torch.save({
+        "model": GPT(config).state_dict(),
+        "config": config,
+        "step": 12,
+    }, path)
+
+    monkeypatch.setattr(torch.serialization, "safe_globals", None)
+    checkpoint = read_checkpoint(path, "cpu")
+    assert isinstance(checkpoint["config"], GPTConfig)
+    assert checkpoint["step"] == 12

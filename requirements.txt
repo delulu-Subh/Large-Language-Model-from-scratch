@@ -1,5 +1,5 @@
 # Core model and numerical dependencies
-torch>=2.1.0
+torch>=2.4.0
 numpy>=1.24.0
 
 # Local web application

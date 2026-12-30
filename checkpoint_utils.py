@@ -65,16 +65,32 @@ def read_checkpoint(path: str | Path, device: str | torch.device) -> dict[str, A
         return torch.load(checkpoint_path, **kwargs)
     except pickle.UnpicklingError:
         safe_globals = getattr(torch.serialization, "safe_globals", None)
-        if safe_globals is None:
+        add_safe_globals = getattr(
+            torch.serialization, "add_safe_globals", None
+        )
+        try:
+            if safe_globals is not None:
+                # Prefer the scoped context manager so the allow-list is
+                # automatically removed after deserialization.
+                with safe_globals([GPTConfig]):
+                    return torch.load(checkpoint_path, **kwargs)
+
+            if add_safe_globals is not None:
+                # Older supported PyTorch builds expose only the process-level
+                # allow-list API. Add only this project's local config class;
+                # never disable weights_only or invoke unrestricted pickle.
+                add_safe_globals([GPTConfig])
+                return torch.load(checkpoint_path, **kwargs)
+
             raise RuntimeError(
                 "This checkpoint uses the legacy GPTConfig object, but this "
-                "PyTorch version cannot safely allow-list it. Upgrade PyTorch "
-                "or convert the checkpoint in a trusted environment."
+                "PyTorch build has no safe-global allow-list API. Upgrade "
+                "PyTorch to 2.4 or newer, or convert the checkpoint in a "
+                "trusted environment."
             )
-        try:
-            with safe_globals([GPTConfig]):
-                return torch.load(checkpoint_path, **kwargs)
         except Exception as exc:
+            if isinstance(exc, RuntimeError) and "no safe-global allow-list API" in str(exc):
+                raise
             raise RuntimeError(
                 "Could not safely load this checkpoint. Verify that it was "
                 "created by this project and uses the current GPT architecture."
