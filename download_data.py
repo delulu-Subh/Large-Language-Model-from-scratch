@@ -36,7 +36,7 @@ def save_articles(
     seen_ids: set[str] = set()
 
     try:
-        with temporary.open("w", encoding="utf-8", newline="\\n") as output:
+        with temporary.open("w", encoding="utf-8", newline="\n") as output:
             for article in dataset:
                 content = article.get("text")
                 if not isinstance(content, str) or not content.strip():
@@ -59,7 +59,7 @@ def save_articles(
                     "title": str(article.get("title") or ""),
                     "text": content.strip(),
                 }
-                chunk = json.dumps(record, ensure_ascii=False) + "\\n"
+                chunk = json.dumps(record, ensure_ascii=False) + "\n"
                 output.write(chunk)
                 written += len(chunk.encode("utf-8"))
                 if written >= target_bytes:
