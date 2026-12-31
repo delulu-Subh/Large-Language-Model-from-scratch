@@ -53,7 +53,6 @@ _DATA_CACHE: dict[str, np.memmap] = {}
 TOKENIZER_SAMPLE_SIZE = 1_000_000
 TOKENIZER_VOCAB_SIZE = 2000
 MAX_DATA_CHARS = 1_012_000_000
-TOKENIZE_CHUNK_CHARS = 100_000
 MAX_ITERS = 50000
 
 # Model
@@ -138,23 +137,10 @@ def clear_batch_cache() -> None:
     _DATA_CACHE.clear()
 
 
-def _copy_exact(source_path: str, destination_path: str, byte_count: int) -> None:
-    """Copy exactly byte_count bytes without loading the full file in memory."""
-    remaining = byte_count
-    with open(source_path, "rb") as source, open(destination_path, "wb") as destination:
-        while remaining:
-            chunk = source.read(min(8 * 1024 * 1024, remaining))
-            if not chunk:
-                raise IOError("Unexpected end of temporary token file while splitting")
-            destination.write(chunk)
-            remaining -= len(chunk)
-
-
-
 def apply_config(config: Config, device: str | None = None) -> None:
     """Apply a validated Config object to the existing training pipeline."""
     global DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, TEST_BIN, CHECKPOINT_PATH
-    global MANIFEST_FILE, TOKENIZER_VOCAB_SIZE, VAL_SPLIT, BLOCK_SIZE
+    global MANIFEST_FILE, TOKENIZER_VOCAB_SIZE, TRAIN_SPLIT, VAL_SPLIT, BLOCK_SIZE
     global N_LAYER, N_HEAD, N_EMBD, DROPOUT, BIAS, BATCH_SIZE, MAX_ITERS
     global LEARNING_RATE, WEIGHT_DECAY, BETA1, BETA2, GRAD_CLIP
     global WARMUP_ITERS, LR_DECAY_ITERS, MIN_LR, EVAL_INTERVAL
@@ -173,6 +159,11 @@ def apply_config(config: Config, device: str | None = None) -> None:
 
     TOKENIZER_VOCAB_SIZE = config.model.vocab_size
     VAL_SPLIT = config.train.val_split
+    TRAIN_SPLIT = 1.0 - VAL_SPLIT - TEST_SPLIT
+    if not 0.0 < TRAIN_SPLIT < 1.0:
+        raise ValueError(
+            "val_split must leave a positive training fraction after the 10% test split"
+        )
     BLOCK_SIZE = config.model.block_size
     N_LAYER = config.model.n_layer
     N_HEAD = config.model.n_head
