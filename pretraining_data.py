@@ -17,15 +17,28 @@ TRAIN_PERCENT = 80
 VALIDATION_PERCENT = 10
 
 
-def document_split(document_id: str) -> str:
+def document_split(
+    document_id: str,
+    *,
+    train_fraction: float = TRAIN_PERCENT / 100,
+    validation_fraction: float = VALIDATION_PERCENT / 100,
+) -> str:
     """Assign an entire document deterministically to train, validation, or test."""
     if not isinstance(document_id, str) or not document_id.strip():
         raise ValueError("document id must be a non-empty string")
+    if (
+        not 0.0 < train_fraction < 1.0
+        or not 0.0 < validation_fraction < 1.0
+        or train_fraction + validation_fraction >= 1.0
+    ):
+        raise ValueError("train and validation fractions must leave a non-empty test fraction")
+    train_cutoff = round(train_fraction * 100)
+    validation_cutoff = train_cutoff + round(validation_fraction * 100)
     digest = hashlib.sha256(document_id.encode("utf-8")).digest()
     bucket = int.from_bytes(digest[:8], "big") % 100
-    if bucket < TRAIN_PERCENT:
+    if bucket < train_cutoff:
         return "train"
-    if bucket < TRAIN_PERCENT + VALIDATION_PERCENT:
+    if bucket < validation_cutoff:
         return "val"
     return "test"
 
@@ -69,6 +82,8 @@ def training_text_sample(
     *,
     max_chars: int,
     max_data_chars: int,
+    train_fraction: float = TRAIN_PERCENT / 100,
+    validation_fraction: float = VALIDATION_PERCENT / 100,
 ) -> str:
     """Collect a bounded tokenizer sample from training documents only."""
     if type(max_chars) is not int or max_chars < 1:
@@ -82,7 +97,11 @@ def training_text_sample(
         if visited_chars >= max_data_chars or sampled_chars >= max_chars:
             break
         visited_chars += len(document["text"])
-        if document_split(document["id"]) != "train":
+        if document_split(
+            document["id"],
+            train_fraction=train_fraction,
+            validation_fraction=validation_fraction,
+        ) != "train":
             continue
         remaining = min(max_chars - sampled_chars, max_data_chars - (visited_chars - len(document["text"])))
         sample = document["text"][:remaining]
@@ -105,6 +124,8 @@ def write_token_splits(
     eos_token_id: int,
     block_size: int,
     max_data_chars: int,
+    train_fraction: float = TRAIN_PERCENT / 100,
+    validation_fraction: float = VALIDATION_PERCENT / 100,
 ) -> dict[str, Any]:
     """Encode each complete document once and stream it to its hashed split."""
     if type(eos_token_id) is not int or not 0 <= eos_token_id < len(tokenizer):
@@ -150,7 +171,11 @@ def write_token_splits(
                     # Keep documents atomic: do not truncate a document at the limit.
                     break
                 source_chars += len(text)
-                split = document_split(document["id"])
+                split = document_split(
+                    document["id"],
+                    train_fraction=train_fraction,
+                    validation_fraction=validation_fraction,
+                )
                 token_ids = tokenizer.encode(text)
                 if not token_ids:
                     continue
