@@ -108,18 +108,23 @@ def iter_reply_chunks(
     top_p: float = 0.9,
     greedy: bool = False,
 ):
-    """Yield inference chunks with inference mode active during lazy iteration."""
-    with torch.inference_mode():
-        yield from _iter_reply_chunks_impl(
-            model,
-            tokenizer,
-            messages,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_k=top_k,
-            top_p=top_p,
-            greedy=greedy,
-        )
+    """Yield inference chunks in evaluation and inference modes."""
+    was_training = model.training
+    model.eval()
+    try:
+        with torch.inference_mode():
+            yield from _iter_reply_chunks_impl(
+                model,
+                tokenizer,
+                messages,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                greedy=greedy,
+            )
+    finally:
+        model.train(was_training)
 
 
 def _iter_reply_chunks_impl(
@@ -139,13 +144,13 @@ def _iter_reply_chunks_impl(
     The incremental UTF-8 decoder prevents replacement characters when a BPE
     token ends in the middle of a multi-byte character.
     """
-    if max_new_tokens < 1:
-        raise ValueError("max_new_tokens must be positive")
-    if not math.isfinite(temperature) or temperature <= 0:
+    if isinstance(max_new_tokens, bool) or not isinstance(max_new_tokens, int) or max_new_tokens < 1:
+        raise ValueError("max_new_tokens must be a positive integer")
+    if isinstance(temperature, bool) or not math.isfinite(temperature) or temperature <= 0:
         raise ValueError("temperature must be finite and greater than zero")
-    if top_k < 0:
-        raise ValueError("top_k must be zero (disabled) or positive")
-    if not 0.0 < top_p <= 1.0:
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 0:
+        raise ValueError("top_k must be zero (disabled) or a positive integer")
+    if isinstance(top_p, bool) or not math.isfinite(top_p) or not 0.0 < top_p <= 1.0:
         raise ValueError("top_p must be in the interval (0, 1]")
 
     device = next(model.parameters()).device
@@ -186,16 +191,20 @@ def _iter_reply_chunks_impl(
             )
         else:
             if top_k:
-                cutoff = torch.topk(
-                    next_logits, min(top_k, next_logits.size(-1))
-                ).values[:, -1]
-                next_logits = next_logits.masked_fill(
-                    next_logits < cutoff.unsqueeze(-1), float("-inf")
-                )
+                if top_k > next_logits.size(-1):
+                    raise ValueError("top_k cannot exceed the model vocabulary size")
+                top_indices = torch.topk(
+                    next_logits, k=top_k, dim=-1
+                ).indices
+                keep = torch.zeros_like(next_logits, dtype=torch.bool)
+                keep.scatter_(dim=-1, index=top_indices, value=True)
+                next_logits = next_logits.masked_fill(~keep, float("-inf"))
             next_logits = _apply_top_p(next_logits, top_p)
             probabilities = F.softmax(next_logits, dim=-1)
             next_token = torch.multinomial(probabilities, num_samples=1)
         token_id = int(next_token.item())
+        if token_id == getattr(tokenizer, "eos_token_id", None):
+            break
         pending.append(token_id)
         sequence = torch.cat((sequence, next_token), dim=1)
 
