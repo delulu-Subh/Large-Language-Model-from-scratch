@@ -623,3 +623,106 @@ def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_
     assert train_bin.read_bytes() == original_train_bytes
     assert after["train_sha256"] == train._sha256_file(str(train_bin))
     assert after["val_sha256"] == train._sha256_file(str(val_bin))
+
+@pytest.mark.parametrize(
+    ("max_iters", "save_interval", "expected_phase"),
+    [
+        (4, 3, "before"),
+        (3, 1, "before"),
+        (3, 2, "after"),
+    ],
+)
+def test_final_checkpoint_preserves_rng_for_the_next_resume_boundary(
+    monkeypatch,
+    tmp_path,
+    preserve_global_rng_state,
+    max_iters,
+    save_interval,
+    expected_phase,
+):
+    _source, _tokenizer, _train_bin, _val_bin, _manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    checkpoint_path = tmp_path / "final-resume-boundary-checkpoint.pt"
+    validation_rng_states = []
+    saved_checkpoints = []
+    original_estimate_loss = train.estimate_loss
+
+    def capture_evaluation_states(model, device):
+        before = train.capture_rng_state()
+        losses = original_estimate_loss(model, device)
+        after = train.capture_rng_state()
+        validation_rng_states.append({"before": before, "after": after})
+        return losses
+
+    def capture_saved_checkpoint(
+        model, optimizer, step, val_loss, rng_state=None, best_val_loss=None
+    ):
+        saved_checkpoints.append({
+            "step": step,
+            "rng_state": rng_state,
+            "best_val_loss": best_val_loss,
+        })
+
+    monkeypatch.setattr(train, "estimate_loss", capture_evaluation_states)
+    monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+
+    overrides = {
+        "CHECKPOINT_PATH": str(checkpoint_path),
+        "BLOCK_SIZE": 16,
+        "N_LAYER": 1,
+        "N_HEAD": 2,
+        "N_EMBD": 8,
+        "DROPOUT": 0.0,
+        "BIAS": True,
+        "BATCH_SIZE": 2,
+        "MAX_ITERS": max_iters,
+        "LEARNING_RATE": 1e-3,
+        "WEIGHT_DECAY": 0.01,
+        "BETA1": 0.9,
+        "BETA2": 0.95,
+        "GRAD_CLIP": 1.0,
+        "WARMUP_ITERS": 0,
+        "LR_DECAY_ITERS": max_iters,
+        "MIN_LR": 1e-5,
+        "EVAL_INTERVAL": 2,
+        "SAVE_INTERVAL": save_interval,
+        "EVAL_ITERS": 1,
+        "LOG_INTERVAL": 1,
+        "SEED": 123,
+        "DEVICE": "cpu",
+        "ACTIVE_CONFIG": None,
+    }
+    for name, value in overrides.items():
+        monkeypatch.setattr(train, name, value)
+
+    try:
+        train.train(resume=False)
+
+        final_checkpoints = [
+            checkpoint for checkpoint in saved_checkpoints
+            if checkpoint["step"] == max_iters
+        ]
+        assert len(final_checkpoints) == 1
+        assert validation_rng_states
+        saved_state = final_checkpoints[0]["rng_state"]
+        expected_state = validation_rng_states[-1][expected_phase]
+
+        assert saved_state["numpy"] == expected_state["numpy"]
+        assert torch.equal(saved_state["torch_cpu"], expected_state["torch_cpu"])
+        assert len(saved_state["torch_cuda"]) == len(expected_state["torch_cuda"])
+        assert all(
+            torch.equal(actual, expected)
+            for actual, expected in zip(
+                saved_state["torch_cuda"], expected_state["torch_cuda"]
+            )
+        )
+        if expected_state.get("torch_mps") is None:
+            assert saved_state.get("torch_mps") is None
+        else:
+            assert torch.equal(
+                saved_state["torch_mps"], expected_state["torch_mps"]
+            )
+    finally:
+        train.clear_batch_cache()
+
