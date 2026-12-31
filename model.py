@@ -613,6 +613,7 @@ class GPT(nn.Module):
         max_new_tokens: int,
         temperature: float = 1.0,
         top_k: int | None = None,
+        eos_token_id: int | None = None,
     ) -> torch.Tensor:
         """
         Auto-regressively generate new tokens using cached inference when the
@@ -630,6 +631,12 @@ class GPT(nn.Module):
             raise ValueError("top_k must be zero (disabled) or a positive integer")
         if top_k not in (None, 0) and top_k > self.config.vocab_size:
             raise ValueError("top_k cannot exceed the model vocabulary size")
+        if eos_token_id is not None and (
+            isinstance(eos_token_id, bool)
+            or not isinstance(eos_token_id, int)
+            or not 0 <= eos_token_id < self.config.vocab_size
+        ):
+            raise ValueError("eos_token_id must be within the model vocabulary")
         if max_new_tokens == 0:
             return idx
         if self.training:
@@ -673,6 +680,10 @@ class GPT(nn.Module):
                 )
 
             idx = torch.cat((idx, next_token), dim=1)
+            if eos_token_id is not None and bool(
+                torch.all(next_token == eos_token_id).item()
+            ):
+                break
 
             if use_cache and generation_index + 1 < max_new_tokens:
                 if cached_context_length < self.config.block_size:
