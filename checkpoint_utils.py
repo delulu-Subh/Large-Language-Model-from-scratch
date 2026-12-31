@@ -183,6 +183,35 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
                 f"Legacy attention mask {key!r} does not match the model context"
             )
 
+    expected_state = model.state_dict()
+    expected_keys = set(expected_state)
+    actual_keys = set(compatible_state)
+    missing_keys = sorted(expected_keys - actual_keys)
+    unexpected_keys = sorted(actual_keys - expected_keys)
+    if missing_keys or unexpected_keys:
+        details = []
+        if missing_keys:
+            details.append(f"missing keys: {missing_keys}")
+        if unexpected_keys:
+            details.append(f"unexpected keys: {unexpected_keys}")
+        raise RuntimeError(
+            "Checkpoint model state is incompatible (" + "; ".join(details) + ")"
+        )
+
+    # PyTorch copies state-dictionary entries as it walks the modules. Check
+    # every value and shape up front so a late corrupt tensor cannot leave an
+    # earlier subset of the live model overwritten.
+    for key, expected_tensor in expected_state.items():
+        actual_tensor = compatible_state[key]
+        if not isinstance(actual_tensor, torch.Tensor):
+            raise TypeError(f"Checkpoint model tensor {key!r} is not a tensor")
+        if actual_tensor.shape != expected_tensor.shape:
+            raise RuntimeError(
+                f"size mismatch for {key!r}: checkpoint has shape "
+                f"{tuple(actual_tensor.shape)}, model expects "
+                f"{tuple(expected_tensor.shape)}"
+            )
+
     model.load_state_dict(compatible_state, strict=True)
 
 

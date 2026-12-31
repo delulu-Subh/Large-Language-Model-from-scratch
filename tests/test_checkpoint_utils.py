@@ -285,6 +285,36 @@ def test_rejects_checkpoint_with_non_mapping_model_payload(tmp_path):
         load_model_checkpoint(path, "cpu")
 
 
+def test_model_state_shape_validation_prevents_partial_weight_updates():
+    import pytest
+
+    from checkpoint_utils import load_model_state_dict
+
+    model = GPT(GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    ))
+    original = {
+        name: tensor.detach().clone()
+        for name, tensor in model.state_dict().items()
+    }
+    corrupted = dict(model.state_dict())
+    first_key = next(iter(corrupted))
+    last_key = next(reversed(corrupted))
+    corrupted[first_key] = torch.zeros_like(corrupted[first_key])
+    corrupted[last_key] = torch.empty((0,), dtype=corrupted[last_key].dtype)
+
+    with pytest.raises(RuntimeError, match="size mismatch"):
+        load_model_state_dict(model, corrupted)
+
+    for name, tensor in model.state_dict().items():
+        assert torch.equal(tensor, original[name])
+
+
 def test_load_model_state_dict_rejects_non_mapping_input():
     import pytest
 

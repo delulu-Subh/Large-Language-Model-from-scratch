@@ -9,6 +9,7 @@ import warnings
 import argparse
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
 import numpy as np
 import torch
@@ -538,9 +539,84 @@ def capture_rng_state() -> dict:
     }
 
 
+def validate_rng_state(state: dict | None) -> bool:
+    """Validate serialized RNG metadata without mutating process generators."""
+    if not state:
+        return False
+    if not isinstance(state, Mapping):
+        raise ValueError("Checkpoint RNG state must be a dictionary")
+
+    numpy_state = state.get("numpy")
+    if numpy_state is not None:
+        if not isinstance(numpy_state, Mapping):
+            raise ValueError("Checkpoint NumPy RNG state must be a dictionary")
+        try:
+            cached_gaussian = float(numpy_state["cached_gaussian"])
+            if not math.isfinite(cached_gaussian):
+                raise ValueError("cached Gaussian value must be finite")
+            validation_rng = np.random.RandomState()
+            validation_rng.set_state((
+                numpy_state["bit_generator"],
+                np.asarray(numpy_state["keys"], dtype=np.uint32),
+                int(numpy_state["position"]),
+                int(numpy_state["has_gauss"]),
+                cached_gaussian,
+            ))
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Checkpoint NumPy RNG state is invalid") from exc
+
+    cpu_state = state.get("torch_cpu")
+    if cpu_state is not None:
+        if (
+            not isinstance(cpu_state, torch.Tensor)
+            or cpu_state.dtype != torch.uint8
+            or cpu_state.ndim != 1
+        ):
+            raise ValueError("Checkpoint CPU RNG state must be a one-dimensional uint8 tensor")
+        try:
+            torch.Generator(device="cpu").set_state(cpu_state.detach().cpu())
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise ValueError("Checkpoint CPU RNG state is invalid") from exc
+
+    cuda_states = state.get("torch_cuda", [])
+    if cuda_states is not None:
+        if not isinstance(cuda_states, list):
+            raise ValueError("Checkpoint CUDA RNG state must be a list")
+        for item in cuda_states:
+            if (
+                not isinstance(item, torch.Tensor)
+                or item.dtype != torch.uint8
+                or item.ndim != 1
+            ):
+                raise ValueError("Checkpoint CUDA RNG states must be one-dimensional uint8 tensors")
+
+        if (
+            cuda_states
+            and torch.cuda.is_available()
+            and len(cuda_states) == torch.cuda.device_count()
+        ):
+            try:
+                for index, item in enumerate(cuda_states):
+                    torch.Generator(device=f"cuda:{index}").set_state(
+                        item.detach().cpu()
+                    )
+            except (RuntimeError, TypeError, ValueError) as exc:
+                raise ValueError("Checkpoint CUDA RNG state is invalid") from exc
+
+    mps_state = state.get("torch_mps")
+    if mps_state is not None and (
+        not isinstance(mps_state, torch.Tensor)
+        or mps_state.dtype != torch.uint8
+        or mps_state.ndim != 1
+    ):
+        raise ValueError("Checkpoint MPS RNG state must be a one-dimensional uint8 tensor")
+
+    return True
+
+
 def restore_rng_state(state: dict | None) -> bool:
     """Restore saved RNG state. Return False for legacy checkpoints."""
-    if not state:
+    if not validate_rng_state(state):
         return False
 
     numpy_state = state.get("numpy")
@@ -664,6 +740,8 @@ def load_checkpoint(
     device: str,
 ) -> tuple[int, float]:
     ckpt = read_checkpoint(CHECKPOINT_PATH, device)
+    if not isinstance(ckpt, Mapping):
+        raise ValueError("Checkpoint must contain a mapping")
 
     # Validate checkpoint metadata before mutating the live model, optimizer or
     # process RNG state. Failed resumes must leave the caller's training state
@@ -689,6 +767,12 @@ def load_checkpoint(
         raise ValueError("Checkpoint best_val_loss must be a finite number")
     if float(saved_best_val_loss) > float(val_loss):
         raise ValueError("Checkpoint best_val_loss cannot exceed val_loss")
+
+    if not isinstance(ckpt.get("model"), Mapping):
+        raise ValueError("Checkpoint model weights must be a state-dictionary mapping")
+    if not isinstance(ckpt.get("optimizer"), Mapping):
+        raise ValueError("Checkpoint optimizer state must be a mapping")
+    validate_rng_state(ckpt.get("rng_state"))
 
     saved_config = resolve_config(ckpt.get("config"))
     current_config = asdict(model.config)
