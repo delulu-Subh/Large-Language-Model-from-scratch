@@ -373,6 +373,10 @@ def test_model_checkpoint_metadata_excludes_large_tensor_payloads_by_default(tmp
     )
     model = GPT(config)
     optimizer = model.configure_optimizer(learning_rate=1e-3)
+    objective = sum(parameter.square().sum() for parameter in model.parameters())
+    objective.backward()
+    optimizer.step()
+    assert optimizer.state
     path = tmp_path / "checkpoint-with-training-state.pt"
     torch.save({
         "model": model.state_dict(),
@@ -409,6 +413,7 @@ def test_model_checkpoint_metadata_excludes_large_tensor_payloads_by_default(tmp
     )
     assert "model" not in resume_metadata
     assert isinstance(resume_metadata["optimizer"], dict)
+    assert resume_metadata["optimizer"]["state"]
     assert isinstance(resume_metadata["rng_state"], dict)
     assert all(
         tensor.device.type == "cpu"
