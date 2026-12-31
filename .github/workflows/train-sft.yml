@@ -190,7 +190,7 @@ jobs:
         run: |
           python evaluate_assistant.py \
             --checkpoint artifacts/minigpt-sft.pt \
-            --tokenizer tokenizer.json \
+            --tokenizer artifacts/minigpt-tokenizer.json \
             --dataset data/evaluation/oasst1-validation.jsonl \
             --output artifacts/sft-evaluation-report.json \
             --device cpu \
