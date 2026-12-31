@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-_WORD_PATTERN = re.compile(r"\\w+|[^\\w\\s]", flags=re.UNICODE)
+_WORD_PATTERN = re.compile(r"\w+|[^\w\s]", flags=re.UNICODE)
 
 
 def analyze_prediction(
@@ -225,7 +225,7 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
         ) as handle:
             temporary_path = Path(handle.name)
             json.dump(payload, handle, ensure_ascii=False, indent=2)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
         temporary_path.replace(path)
     finally:
