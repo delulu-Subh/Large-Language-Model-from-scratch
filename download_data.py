@@ -48,12 +48,12 @@ def save_articles(
                     )
                 title = article.get("title")
                 if isinstance(title, str) and title.strip():
-                    content = title.strip() + "\\n\\n" + content
+                    content = title.strip() + "\n\n" + content
                 record = json.dumps(
                     {"id": str(document_id), "text": content},
                     ensure_ascii=False,
                     separators=(",", ":"),
-                ) + "\\n"
+                ) + "\n"
                 output.write(record)
                 written += len(record.encode("utf-8"))
                 if written >= target_bytes:

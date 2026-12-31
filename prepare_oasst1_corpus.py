@@ -33,14 +33,22 @@ def build_pretraining_text(
     if not isinstance(language, str) or not language.strip():
         raise ValueError("language must be a non-empty string")
 
-    conversations = build_sft_examples(
-        rows,
-        max_conversations=max_messages,
-        seed=1337,
-        language=language,
-        split="pretraining",
-        require_two=False,
-    )
+    try:
+        conversations = build_sft_examples(
+            rows,
+            max_conversations=max_messages,
+            seed=1337,
+            language=language,
+            split="pretraining",
+            require_two=False,
+        )
+    except ValueError as exc:
+        if "Fewer than 1 eligible" in str(exc):
+            raise ValueError(
+                "Fewer than two eligible reviewed OASST1 messages in complete "
+                "conversation paths remained."
+            ) from exc
+        raise
     conversations.sort(
         key=lambda item: str(item["source"]["message_tree_id"])
     )
@@ -60,7 +68,7 @@ def build_pretraining_text(
                 END_TURN_TOKEN if role == "assistant" else END_MESSAGE_TOKEN
             )
             body = escape_content_markers(message["content"])
-            parts.append(f"{ROLE_TOKENS[role]}\\n{body}{terminator}\\n")
+            parts.append(f"{ROLE_TOKENS[role]}\n{body}{terminator}\n")
 
         records.append(json.dumps(
             {
@@ -77,7 +85,7 @@ def build_pretraining_text(
             "Fewer than two eligible reviewed OASST1 messages in complete "
             "conversation paths remained."
         )
-    return "\\n".join(records) + "\\n", included_messages
+    return "\n".join(records) + "\n", included_messages
 
 def write_text_atomic(text: str, output_path: str | Path) -> Path:
     """Write a UTF-8 corpus atomically without replacing prior data on failure."""
