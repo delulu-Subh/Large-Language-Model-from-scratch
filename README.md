@@ -175,14 +175,15 @@ result on the separate validation split. The workflow uploads both model
 checkpoints, data provenance reports, and evaluation reports as a 30-day
 artifact.
 
-The default CPU experiment uses up to 50,000 reviewed source messages for
-pretraining, up to 5,000 eligible complete conversations for SFT, 5,000
-pretraining steps with batch size 2, and 5,000 SFT steps with batch size 4.
-Actual eligible message/conversation counts are recorded in the preparation
-reports. The inputs enforce conservative upper bounds for GitHub-hosted
-runners. This is a small research experiment, not a claim of production
-assistant quality. Review the held-out outputs and failure cases before
-treating the checkpoint as a useful assistant.
+The bounded CPU experiment uses up to 50,000 reviewed source messages for
+pretraining, up to 5,000 eligible complete conversations for SFT, 1,500
+pretraining steps with batch size 2, and 1,500 SFT steps with batch size 4.
+Pretraining checkpoints are saved every 500 steps and progress is logged every
+50 steps. Actual eligible message/conversation counts are recorded in the
+preparation reports. The inputs enforce conservative upper bounds for
+GitHub-hosted runners. This is a small research experiment, not a claim of
+production assistant quality. Review the held-out outputs and failure cases
+before treating the checkpoint as a useful assistant.
 
 ## Run the local web application
 
