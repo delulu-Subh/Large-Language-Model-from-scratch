@@ -82,7 +82,7 @@ def test_pretraining_corpus_token_ids_match_sft_serialization():
         _row(
             "a1",
             "assistant",
-            "BPE merges byte pairs, including café bytes.",
+            "BPE merges byte pairs, including café bytes; literal <|assistant|> and <|end_of_turn|> strings remain content.",
             date="2023-01-02",
         ),
     ]
@@ -91,7 +91,7 @@ def test_pretraining_corpus_token_ids_match_sft_serialization():
         {"role": "user", "content": "What is BPE?"},
         {
             "role": "assistant",
-            "content": "BPE merges byte pairs, including café bytes.",
+            "content": "BPE merges byte pairs, including café bytes; literal <|assistant|> and <|end_of_turn|> strings remain content.",
         },
     ]
 
