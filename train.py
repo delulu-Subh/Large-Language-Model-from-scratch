@@ -201,6 +201,15 @@ def apply_config(config: Config, device: str | None = None) -> None:
 def prepare_data() -> int:
     """Build bounded-memory, document-level train/validation/test token files."""
     global TOKENIZER_VOCAB_SIZE
+    if (
+        isinstance(TOKENIZER_VOCAB_SIZE, bool)
+        or not isinstance(TOKENIZER_VOCAB_SIZE, int)
+        or not 256 <= TOKENIZER_VOCAB_SIZE <= np.iinfo(np.uint16).max
+    ):
+        raise ValueError(
+            "byte-BPE vocab size must be between 256 and 65,535 so the "
+            "reserved EOS token also fits in uint16 storage"
+        )
     for path in (
         DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, TEST_BIN, MANIFEST_FILE
     ):
@@ -405,6 +414,21 @@ def get_lr(step: int) -> float:
 # ===========================================================================
 # 4. EVALUATION
 # ===========================================================================
+
+def perplexity_from_loss(loss: float) -> float:
+    """Convert a finite non-negative cross-entropy loss to perplexity."""
+    if (
+        isinstance(loss, bool)
+        or not isinstance(loss, (int, float))
+        or not math.isfinite(float(loss))
+        or float(loss) < 0.0
+    ):
+        raise ValueError("cross-entropy loss must be a finite non-negative number")
+    try:
+        return math.exp(float(loss))
+    except OverflowError:
+        return math.inf
+
 
 @torch.no_grad()
 def estimate_loss(model: GPT, device: str) -> dict[str, float]:
@@ -1028,8 +1052,10 @@ def train(resume: bool = False) -> None:
 
             print(
                 f"step {step:5d}/{MAX_ITERS} | "
-                f"train loss {losses['train']:.4f} | "
-                f"val loss {losses['val']:.4f} | "
+                f"train loss {losses['train']:.4f} "
+                f"(ppl {perplexity_from_loss(losses['train']):.2f}) | "
+                f"val loss {losses['val']:.4f} "
+                f"(ppl {perplexity_from_loss(losses['val']):.2f}) | "
                 f"lr {lr:.2e} | "
                 f"time {elapsed:.1f}s"
             )
@@ -1125,9 +1151,12 @@ def train(resume: bool = False) -> None:
 
     print("\nTraining complete.")
     print(
-        f"Final train loss: {losses['train']:.4f} | "
-        f"Final val loss: {losses['val']:.4f} | "
-        f"Independent test loss: {test_loss:.4f}"
+        f"Final train loss: {losses['train']:.4f} "
+        f"(ppl {perplexity_from_loss(losses['train']):.2f}) | "
+        f"Final val loss: {losses['val']:.4f} "
+        f"(ppl {perplexity_from_loss(losses['val']):.2f}) | "
+        f"Independent test loss: {test_loss:.4f} "
+        f"(ppl {perplexity_from_loss(test_loss):.2f})"
     )
 
     best_val_loss = min(best_val_loss, losses["val"])
