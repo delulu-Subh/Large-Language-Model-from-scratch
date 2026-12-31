@@ -18,8 +18,13 @@ def test_save_articles_atomically_replaces_existing_corpus(tmp_path):
         target_bytes=1,
     )
 
-    assert output.read_text(encoding="utf-8") == "first article\n\n"
-    assert written == len("first article\n\n".encode("utf-8"))
+    record = json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+    assert record == {
+        "id": "wikipedia:101",
+        "title": "First",
+        "text": "first article",
+    }
+    assert written == output.stat().st_size
     assert list(tmp_path.glob(".input.txt.*.tmp")) == []
 
 
