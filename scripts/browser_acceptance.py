@@ -240,7 +240,7 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
         "browser_errors": browser_errors,
         "limits": [
             "This is a functional acceptance test, not a model-quality certification.",
-            "The 128-token checkpoint context remains a product limitation.",
+            "The 512-token context is still compact; this workflow does not establish broad factuality or reasoning quality.",
         ],
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
