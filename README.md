@@ -49,7 +49,7 @@ Python 3.10+ and PyTorch 2.4+ are required. Install the Python dependencies:
 
     python -m pip install -r requirements.txt
 
-The frontend requires Node.js 20 or newer.
+The frontend requires Node.js 24 or newer. Node.js 24 and 26 are supported LTS lines.
 
 The tracked checkpoint and tokenizer are checkpoint_50mb.pt and
 tokenizer.json. Their vocabulary size must match. Use the tokenizer that was
