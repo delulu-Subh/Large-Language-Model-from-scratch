@@ -1292,7 +1292,7 @@ def train(resume: bool = False) -> None:
             # batch draws before it reaches the next training batch.
             evaluation_rng_state = capture_rng_state()
             losses = estimate_loss(model, DEVICE)
-            elapsed = time.time() - t0
+            elapsed = time.perf_counter() - t0
 
             print(
                 f"step {step:5d}/{MAX_ITERS} | "

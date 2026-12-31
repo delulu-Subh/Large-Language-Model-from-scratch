@@ -485,6 +485,7 @@ def test_periodic_non_boundary_checkpoint_saves_pre_validation_rng(
 
     monkeypatch.setattr(train, "estimate_loss", capture_evaluation_state)
     monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+    monkeypatch.setattr(train, "write_test_evaluation_report", lambda *_args: tmp_path / "test-evaluation.json")
 
     overrides = {
         "CHECKPOINT_PATH": str(checkpoint_path),
@@ -595,6 +596,7 @@ def test_overlapping_eval_and_save_intervals_still_save_worse_checkpoint(
 
     monkeypatch.setattr(train, "estimate_loss", fake_estimate_loss)
     monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+    monkeypatch.setattr(train, "write_test_evaluation_report", lambda *_args: tmp_path / "test-evaluation.json")
 
     overrides = {
         "CHECKPOINT_PATH": str(checkpoint_path),
@@ -764,6 +766,7 @@ def test_final_checkpoint_preserves_rng_for_the_next_resume_boundary(
 
     monkeypatch.setattr(train, "estimate_loss", capture_evaluation_states)
     monkeypatch.setattr(train, "save_checkpoint", capture_saved_checkpoint)
+    monkeypatch.setattr(train, "write_test_evaluation_report", lambda *_args: tmp_path / "test-evaluation.json")
 
     overrides = {
         "CHECKPOINT_PATH": str(checkpoint_path),
