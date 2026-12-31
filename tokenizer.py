@@ -93,8 +93,9 @@ class BPETokenizer:
     def __init__(self) -> None:
         # These are filled in by train() or load()
         self.vocab_size: int = 0
-        self.merges: dict[tuple[int, int], int] = {}  # (a, b) → new_id
-        self.vocab: dict[int, bytes] = {}              # id → raw bytes
+        self.merges: dict[tuple[int, int], int] = {}  # (a, b) → merged token ID
+        self.vocab: dict[int, bytes] = {}              # ID → raw bytes
+        self.special_tokens: dict[str, int] = {}       # token spelling → ID
 
     # ------------------------------------------------------------------
     # 1. TRAIN
@@ -126,6 +127,7 @@ class BPETokenizer:
         self.vocab_size = vocab_size
         self.vocab = {index: bytes([index]) for index in range(256)}
         self.merges = {}
+        self.special_tokens = {}
 
         if verbose:
             print(
@@ -383,10 +385,12 @@ class BPETokenizer:
         Note: bytes that don't form valid UTF-8 are replaced with '?'
               (this can happen at document boundaries).
         """
-        # Look up each ID's byte representation and concatenate
-        raw_bytes: bytes = b"".join(self.vocab[i] for i in ids)
-
-        # Decode from UTF-8, replacing any invalid byte sequences
+        # Structural tokens have no byte representation and are omitted from
+        # rendered text. In particular, EOS is a generation boundary rather
+        # than printable user content.
+        raw_bytes: bytes = b"".join(
+            self.vocab[token_id] for token_id in ids if token_id in self.vocab
+        )
         return raw_bytes.decode("utf-8", errors="replace")
 
     # ------------------------------------------------------------------
@@ -411,9 +415,16 @@ class BPETokenizer:
         vocab_list = [[token_id, token_bytes.hex()] for token_id, token_bytes in self.vocab.items()]
 
         data = {
+            # vocab_size remains the byte-BPE vocabulary size for backwards
+            # compatibility. Special-token IDs are serialized separately.
             "vocab_size": self.vocab_size,
             "merges": merges_list,
             "vocab": vocab_list,
+            "special_tokens": [
+                [token, token_id]
+                for token, token_id in self.special_tokens.items()
+            ],
+            "total_vocab_size": len(self),
         }
 
         destination = os.path.abspath(path)
@@ -533,20 +544,69 @@ class BPETokenizer:
             merges[pair] = new_id
 
         tok = cls()
+        raw_special_tokens = data.get("special_tokens", [])
+        if not isinstance(raw_special_tokens, list):
+            raise ValueError("Tokenizer special_tokens must be an array")
+        special_tokens: dict[str, int] = {}
+        for index, entry in enumerate(raw_special_tokens):
+            if (
+                not isinstance(entry, list)
+                or len(entry) != 2
+                or not isinstance(entry[0], str)
+                or not entry[0]
+                or type(entry[1]) is not int
+            ):
+                raise ValueError(f"Tokenizer special-token entry {index} is malformed")
+            spelling, token_id = entry
+            if spelling in special_tokens:
+                raise ValueError(f"Tokenizer contains duplicate special token {spelling!r}")
+            if token_id != vocab_size + index:
+                raise ValueError(
+                    "Tokenizer special-token IDs must be contiguous immediately "
+                    "after the byte-BPE vocabulary"
+                )
+            special_tokens[spelling] = token_id
+
+        total_vocab_size = vocab_size + len(special_tokens)
+        if total_vocab_size > 65_536:
+            raise ValueError("Tokenizer vocabulary including special tokens exceeds uint16 capacity")
+        saved_total = data.get("total_vocab_size", total_vocab_size)
+        if type(saved_total) is not int or saved_total != total_vocab_size:
+            raise ValueError("Tokenizer total_vocab_size does not match its token entries")
+
+        tok = cls()
         tok.vocab_size = vocab_size
         tok.merges = merges
         tok.vocab = vocab
+        tok.special_tokens = special_tokens
 
-        print(f"Tokenizer loaded from {path}  (vocab_size={tok.vocab_size})")
+        print(f"Tokenizer loaded from {path}  (vocab_size={len(tok)})")
         return tok
 
     # ------------------------------------------------------------------
     # Utility
     # ------------------------------------------------------------------
 
+    def add_special_token(self, spelling: str) -> int:
+        """Reserve a non-byte token ID after the learned BPE vocabulary."""
+        if not isinstance(spelling, str) or not spelling:
+            raise ValueError("special token spelling must be a non-empty string")
+        if spelling in self.special_tokens:
+            return self.special_tokens[spelling]
+        token_id = self.vocab_size + len(self.special_tokens)
+        if token_id >= 65_536:
+            raise ValueError("Tokenizer vocabulary including special tokens exceeds uint16 capacity")
+        self.special_tokens[spelling] = token_id
+        return token_id
+
+    @property
+    def eos_token_id(self) -> int | None:
+        """Return the reserved end-of-document token ID, when present."""
+        return self.special_tokens.get("<|endoftext|>")
+
     def __len__(self) -> int:
-        """Number of tokens in the vocabulary."""
-        return len(self.vocab)
+        """Number of byte-BPE and reserved special tokens."""
+        return len(self.vocab) + len(self.special_tokens)
 
     def __repr__(self) -> str:
         return f"BPETokenizer(vocab_size={self.vocab_size}, merges={len(self.merges)})"
