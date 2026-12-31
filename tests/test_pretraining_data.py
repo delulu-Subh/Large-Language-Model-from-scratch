@@ -46,6 +46,24 @@ def configure_paths(monkeypatch, tmp_path):
     return source, tokenizer, train_bin, val_bin, manifest
 
 
+def test_pretraining_rejects_byte_bpe_vocab_that_leaves_no_uint16_eos_id(
+    monkeypatch, tmp_path
+):
+    configure_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 65_536)
+    with pytest.raises(ValueError, match="reserved EOS token"):
+        train.prepare_data()
+
+
+def test_perplexity_is_exponential_of_cross_entropy_and_validates_input():
+    assert train.perplexity_from_loss(0.0) == pytest.approx(1.0)
+    assert train.perplexity_from_loss(1.0) == pytest.approx(np.e)
+    assert train.perplexity_from_loss(2.0) == pytest.approx(np.e ** 2)
+    for invalid in (-1.0, float("nan"), float("inf"), True, "2.0"):
+        with pytest.raises(ValueError, match="finite non-negative"):
+            train.perplexity_from_loss(invalid)
+
+
 def test_prepare_data_streams_documents_and_writes_three_eos_terminated_splits(
     monkeypatch, tmp_path
 ):
