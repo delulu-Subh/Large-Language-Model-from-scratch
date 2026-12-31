@@ -202,6 +202,21 @@ loads checkpoint_50mb.pt and tokenizer.json by default. Override them
 with MINIGPT_CHECKPOINT and MINIGPT_TOKENIZER, or choose the execution
 device with MINIGPT_DEVICE=cpu|cuda|mps.
 
+### Load the assistant-tuned checkpoint
+
+After the **MiniGPT OASST1 SFT** workflow succeeds, download its
+`minigpt-oasst1-sft-<run-number>` artifact from the GitHub Actions run summary.
+Extract `minigpt-sft.pt` into the repository's `artifacts/` directory. Keep
+the matching tracked `tokenizer.json` from the same feature-branch revision;
+the runtime verifies its SHA-256 fingerprint against the checkpoint.
+
+In Windows PowerShell, set the trained checkpoint before starting the API:
+
+    $env:MINIGPT_CHECKPOINT = "artifacts/minigpt-sft.pt"
+    $env:MINIGPT_TOKENIZER = "tokenizer.json"
+    $env:MINIGPT_DEVICE = "cpu"
+    uvicorn api.main:app --host 127.0.0.1 --port 8000
+
 For a production frontend bundle served by FastAPI:
 
     cd frontend
