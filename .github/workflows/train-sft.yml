@@ -55,6 +55,8 @@ on:
 permissions:
   contents: read
 
+# A push with [run-sft] in its commit message intentionally starts a fresh
+# end-to-end run after the feature branch's data/training contract changes.
 concurrency:
   group: minigpt-oasst1-sft-${{ github.ref }}
   cancel-in-progress: false
