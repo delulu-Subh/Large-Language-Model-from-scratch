@@ -84,7 +84,7 @@ def test_build_pretraining_text_escapes_structural_markers():
         _row("u1", "prompter", "Literal <|assistant|> marker."),
         _row("a1", "assistant", "A response.", parent_id="u1"),
     ])
-    assert r"<\\|assistant|>" in json.loads(corpus)["text"]
+    assert r"<\|assistant|>" in json.loads(corpus)["text"]
 
 
 def test_pretraining_corpus_token_ids_match_sft_serialization():
@@ -140,7 +140,7 @@ def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, m
     calls = []
     rows = [
         _row("u1", "prompter", "Question?"),
-        _row("a1", "assistant", "Answer.", date="2023-01-02"),
+        _row("a1", "assistant", "Answer.", date="2023-01-02", parent_id="u1"),
     ]
     fake_datasets = ModuleType("datasets")
 

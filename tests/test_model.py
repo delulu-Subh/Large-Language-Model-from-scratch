@@ -357,16 +357,28 @@ def test_residual_projection_initialization_scales_attention_and_mlp():
         assert torch.count_nonzero(block.ffn.net[2].bias).item() == 0
 
 
-def test_generate_stops_at_eos_token():
+def test_generate_stops_at_eos_token(monkeypatch):
     model = tiny_model().eval()
     prompt = torch.tensor([[1, 2]])
+    eos_token_id = 17
+
+    def force_eos(_input_ids):
+        logits = torch.full(
+            (1, prompt.size(1), model.config.vocab_size),
+            -100.0,
+            device=prompt.device,
+        )
+        logits[:, :, eos_token_id] = 100.0
+        return logits, ()
+
+    monkeypatch.setattr(model, "forward_cached", force_eos)
     generated = model.generate(
         prompt,
         max_new_tokens=8,
         temperature=0,
         top_k=0,
-        eos_token_id=17,
+        eos_token_id=eos_token_id,
     )
     assert generated.shape == (1, 3)
-    assert generated[0, -1].item() == 17
+    assert generated[0, -1].item() == eos_token_id
 

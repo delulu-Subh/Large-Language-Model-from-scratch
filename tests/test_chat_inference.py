@@ -28,6 +28,7 @@ class ScriptedModel(nn.Module):
         self.config = SimpleNamespace(block_size=256)
         self.script = list(output.encode("utf-8"))
         self.calls = 0
+        self.eval()
 
     def forward(self, input_ids):
         token_id = self.script[self.calls] if self.calls < len(self.script) else 0
@@ -200,7 +201,7 @@ def test_greedy_decoding_uses_argmax_on_tied_logits():
             return logits, None
 
     tokenizer = ByteTokenizer()
-    model = TiedModel()
+    model = TiedModel().eval()
     first = generate_reply(
         model,
         tokenizer,
