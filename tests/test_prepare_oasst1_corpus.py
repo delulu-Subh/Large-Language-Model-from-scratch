@@ -37,7 +37,6 @@ def _row(
         "review_result": True,
         "deleted": False,
         "synthetic": False,
-        "rank": 0,
         "created_date": date,
         "labels": {"name": ["spam", "pii"], "value": [0, 0]},
     }
