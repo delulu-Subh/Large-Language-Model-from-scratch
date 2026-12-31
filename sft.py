@@ -233,8 +233,11 @@ def capture_sft_rng_state() -> dict[str, Any]:
     }
 
 
-def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
-    """Validate and restore SFT RNG state, warning on unavailable accelerators."""
+def restore_sft_rng_state(
+    state: Mapping[str, Any],
+    device: torch.device,
+) -> None:
+    """Validate and restore SFT RNG state for the selected compute device."""
     if not isinstance(state, Mapping):
         raise ValueError("SFT checkpoint RNG state must be a mapping")
 
@@ -260,7 +263,8 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
         raise ValueError("SFT checkpoint CUDA RNG state is invalid")
 
     restore_cuda = (
-        bool(cuda_states)
+        device.type == "cuda"
+        and bool(cuda_states)
         and torch.cuda.is_available()
         and len(cuda_states) == torch.cuda.device_count()
     )
@@ -281,8 +285,10 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
     ):
         raise ValueError("SFT checkpoint MPS RNG state is invalid")
 
-    mps_backend = _sft_mps_rng_backend()
-    if mps_state is not None and mps_backend is not None:
+    mps_backend = (
+        _sft_mps_rng_backend() if device.type == "mps" else None
+    )
+    if device.type == "mps" and mps_state is not None and mps_backend is not None:
         original_mps_state = mps_backend.get_rng_state()
         try:
             mps_backend.set_rng_state(mps_state.detach().cpu())
@@ -293,7 +299,7 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
 
     # All available state has been checked before mutating process generators.
     torch.set_rng_state(cpu_state.detach().cpu())
-    if cuda_states:
+    if device.type == "cuda":
         if restore_cuda:
             torch.cuda.set_rng_state_all(
                 [item.detach().cpu() for item in cuda_states]
@@ -301,35 +307,22 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
         else:
             warnings.warn(
                 "Saved CUDA RNG state could not be restored because the current "
-                "CUDA device count differs or CUDA is unavailable; resumed SFT "
-                "will not be bit-for-bit reproducible.",
+                "CUDA device count differs, CUDA is unavailable, or no CUDA state "
+                "was saved; resumed SFT will not be bit-for-bit reproducible.",
                 RuntimeWarning,
                 stacklevel=2,
             )
-    elif torch.cuda.is_available():
-        warnings.warn(
-            "The SFT checkpoint has no CUDA RNG state; resumed training on CUDA "
-            "will not be bit-for-bit reproducible.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-    if mps_state is not None:
-        if mps_backend is None:
-            warnings.warn(
-                "Saved MPS RNG state could not be restored because MPS is unavailable; "
-                "resumed SFT will not be bit-for-bit reproducible.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-        else:
+    if device.type == "mps":
+        if mps_state is not None and mps_backend is not None:
             mps_backend.set_rng_state(mps_state.detach().cpu())
-    elif mps_backend is not None:
-        warnings.warn(
-            "The SFT checkpoint has no MPS RNG state; resumed training on MPS "
-            "will not be bit-for-bit reproducible.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
+        else:
+            warnings.warn(
+                "Saved MPS RNG state could not be restored because MPS is unavailable "
+                "or no MPS state was saved; resumed SFT will not be bit-for-bit "
+                "reproducible.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
 
 def validate_training_args(args: argparse.Namespace) -> None:
@@ -533,7 +526,7 @@ def train(args: argparse.Namespace) -> None:
 
         validate_optimizer_state(optimizer, optimizer_state)
         optimizer.load_state_dict(optimizer_state)
-        restore_sft_rng_state(rng_state)
+        restore_sft_rng_state(rng_state, device)
         print(f"Resuming assistant-only SFT from step {start_step}")
     else:
         model = base_model
