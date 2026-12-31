@@ -44,6 +44,14 @@ def wait_for_model(base_url: str, timeout_seconds: int = 180) -> dict[str, Any]:
                     )
                 if int(model.get("checkpoint_step") or 0) < 1:
                     raise AssertionError("The SFT checkpoint has no positive training step")
+                if int(model.get("context_length") or 0) < 512:
+                    raise AssertionError(
+                        "The trained acceptance checkpoint must provide a 512-token context"
+                    )
+                if int(model.get("parameters") or 0) < 8_000_000:
+                    raise AssertionError(
+                        "The trained acceptance checkpoint is smaller than the small-model preset"
+                    )
                 return model
             last_error = str(health.get("model_error") or health.get("status"))
         except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
@@ -141,15 +149,14 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
             raise AssertionError("Edited-message resend produced an empty response")
         checks.append("editing a user message removed later turns and regenerated an answer")
 
-        # Drive enough turns to exceed the tiny checkpoint context. Successful
-        # completions prove the runtime trims old full turns instead of aborting.
+        # These prompts deliberately exceed the 512-token checkpoint window
+        # in aggregate. Each individual prompt still leaves room for generation;
+        # successful turns prove the runtime trims complete old turns.
         stress_prompts = [
-            "Give one concise fact about the Moon.",
-            "Give one concise fact about the ocean.",
-            "Give one concise fact about a tree.",
-            "Give one concise fact about a computer.",
-            "Give one concise fact about a river.",
-            "Give one concise fact about a star.",
+            f"Long context turn {turn}: "
+            + ("context " * 48)
+            + "Please respond briefly."
+            for turn in range(1, 9)
         ]
         for prompt in stress_prompts:
             reply = submit_message(page, prompt)
