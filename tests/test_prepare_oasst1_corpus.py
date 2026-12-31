@@ -54,9 +54,9 @@ def test_build_pretraining_text_filters_and_serializes_messages():
     assert count == 2
     assert document["id"] == "tree-1"
     assert document["text"] == (
-        f"<|system|>\\n{DEFAULT_SYSTEM_PROMPT}<|end|>\\n"
-        f"{USER_TOKEN}\\nA question?{END_MESSAGE_TOKEN}\\n"
-        f"{ASSISTANT_TOKEN}\\nA useful answer.{END_TURN_TOKEN}\\n"
+        f"<|system|>\n{DEFAULT_SYSTEM_PROMPT}<|end|>\n"
+        f"{USER_TOKEN}\nA question?{END_MESSAGE_TOKEN}\n"
+        f"{ASSISTANT_TOKEN}\nA useful answer.{END_TURN_TOKEN}\n"
     )
 
 

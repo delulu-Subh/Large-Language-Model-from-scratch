@@ -18,11 +18,11 @@ from download_data import savedef test_save_articles_atomically_replaces_existin
         json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
     ]
     assert records == [
-        {"id": "article-1", "text": "First\\n\\nfirst article"}
+        {"id": "article-1", "text": "First\n\nfirst article"}
     ]
     expected_line = json.dumps(
         records[0], ensure_ascii=False, separators=(",", ":")
-    ) + "\\n"
+    ) + "\n"
     assert written == len(expected_line.encode("utf-8"))
     assert list(tmp_path.glob(".input.jsonl.*.tmp")) == []
 
