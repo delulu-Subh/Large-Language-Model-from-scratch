@@ -252,6 +252,39 @@ def build_sft_examples(
     return examples[:max_conversations]
 
 
+def build_oasst1_evaluation_examples(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    max_examples: int = 250,
+    seed: int = 1337,
+) -> list[dict[str, Any]]:
+    """Build held-out prompts/references from OASST1's separate validation split."""
+    conversations = build_sft_examples(
+        rows,
+        max_conversations=max_examples,
+        seed=seed,
+        language="en",
+        split="validation",
+    )
+    examples: list[dict[str, Any]] = []
+    for conversation in conversations:
+        messages = conversation["messages"]
+        if len(messages) < 2 or messages[-1]["role"] != "assistant":
+            continue
+        prompt_messages = messages[:-1]
+        if not prompt_messages or prompt_messages[-1]["role"] != "user":
+            continue
+        examples.append({
+            "category": "oasst1_validation",
+            "messages": prompt_messages,
+            "reference": messages[-1]["content"],
+            "source": conversation["source"],
+        })
+    if len(examples) < 2:
+        raise ValueError("Fewer than two eligible OASST1 validation examples remained")
+    return examples
+
+
 def write_jsonl_atomic(
     examples: Iterable[Mapping[str, Any]],
     output_path: str | Path = DEFAULT_OUTPUT,
@@ -349,6 +382,43 @@ def prepare_oasst1(
     }
 
 
+def prepare_oasst1_evaluation(
+    output_path: str | Path = "data/evaluation/oasst1-validation.jsonl",
+    *,
+    max_examples: int = 250,
+    seed: int = 1337,
+) -> dict[str, Any]:
+    """Prepare references from the Hub's separate validation split."""
+    try:
+        from datasets import load_dataset
+    except ImportError as exc:
+        raise RuntimeError(
+            "The optional 'datasets' package is required. "
+            "Install it with: python -m pip install -r requirements-data.txt"
+        ) from exc
+
+    dataset = load_dataset(
+        DATASET_ID,
+        split="validation",
+        revision=DATASET_REVISION,
+    )
+    examples = build_oasst1_evaluation_examples(
+        dataset,
+        max_examples=max_examples,
+        seed=seed,
+    )
+    destination, count = write_jsonl_atomic(examples, output_path)
+    return {
+        "dataset": DATASET_ID,
+        "revision": DATASET_REVISION,
+        "license": DATASET_LICENSE,
+        "split": "validation",
+        "examples": count,
+        "output": str(destination),
+        "sha256": _sha256_file(destination),
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Prepare reviewed English OASST1 conversations for MiniGPT SFT"
@@ -358,18 +428,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--language", default="en")
     parser.add_argument("--split", default="train")
+    parser.add_argument("--evaluation", action="store_true", help="Prepare the separate OASST1 validation split as prompts and references")
+    parser.add_argument("--max-examples", type=int, default=250, help="Maximum held-out evaluation examples when --evaluation is set")
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
-    report = prepare_oasst1(
-        args.output,
-        max_conversations=args.max_conversations,
-        seed=args.seed,
-        language=args.language,
-        split=args.split,
-    )
+    if args.evaluation:
+        if args.split != "validation":
+            raise SystemExit("--evaluation requires --split validation")
+        report = prepare_oasst1_evaluation(
+            args.output,
+            max_examples=args.max_examples,
+            seed=args.seed,
+        )
+    else:
+        report = prepare_oasst1(
+            args.output,
+            max_conversations=args.max_conversations,
+            seed=args.seed,
+            language=args.language,
+            split=args.split,
+        )
     print(json.dumps(report, indent=2))
 
 

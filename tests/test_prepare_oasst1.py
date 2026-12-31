@@ -10,7 +10,9 @@ from prepare_oasst1 import (
     DATASET_LICENSE,
     DATASET_REVISION,
     build_sft_examples,
+    build_oasst1_evaluation_examples,
     prepare_oasst1,
+    prepare_oasst1_evaluation,
     write_jsonl_atomic,
 )
 
@@ -172,6 +174,66 @@ def test_prepare_oasst1_uses_pinned_revision_and_returns_file_digest(
         json.loads(line)
         for line in output.read_text(encoding="utf-8").splitlines()
     ]) == 2
+
+
+def test_build_oasst1_evaluation_examples_uses_final_assistant_as_reference():
+    rows = [
+        _row("root-1", None, "prompter", "Question one?"),
+        _row("answer-1", "root-1", "assistant", "First answer.", rank=0),
+        _row("followup-1", "answer-1", "prompter", "Follow-up?"),
+        _row("answer-2", "followup-1", "assistant", "Second answer."),
+        _row("root-2", None, "prompter", "Question two?", tree_id="tree-2"),
+        _row(
+            "answer-3", "root-2", "assistant", "Another reference.",
+            tree_id="tree-2", rank=0,
+        ),
+    ]
+
+    examples = build_oasst1_evaluation_examples(rows, max_examples=10, seed=3)
+
+    assert len(examples) == 2
+    first = next(example for example in examples if len(example["messages"]) == 3)
+    assert [message["role"] for message in first["messages"]] == [
+        "user", "assistant", "user"
+    ]
+    assert first["reference"] == "Second answer."
+    assert first["category"] == "oasst1_validation"
+    assert first["source"]["split"] == "validation"
+
+
+def test_prepare_oasst1_evaluation_loads_validation_split_and_writes_refs(
+    tmp_path, monkeypatch
+):
+    calls = []
+    rows = [
+        _row("root-1", None, "prompter", "Question one?"),
+        _row("answer-1", "root-1", "assistant", "Answer one.", rank=0),
+        _row("root-2", None, "prompter", "Question two?", tree_id="tree-2"),
+        _row(
+            "answer-2", "root-2", "assistant", "Answer two.",
+            tree_id="tree-2", rank=0,
+        ),
+    ]
+    fake_datasets = ModuleType("datasets")
+
+    def fake_load_dataset(dataset_id, *, split, revision):
+        calls.append((dataset_id, split, revision))
+        return rows
+
+    fake_datasets.load_dataset = fake_load_dataset
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+
+    output = tmp_path / "validation.jsonl"
+    report = prepare_oasst1_evaluation(output, max_examples=10, seed=5)
+
+    assert calls == [(DATASET_ID, "validation", DATASET_REVISION)]
+    assert report["split"] == "validation"
+    assert report["examples"] == 2
+    assert report["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    records = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+    assert all(record["messages"][-1]["role"] == "user" for record in records)
+    assert all(record["reference"] for record in records)
+    assert all(record["source"]["split"] == "validation" for record in records)
 
 
 def test_build_sft_examples_is_deterministic_and_respects_limit():
