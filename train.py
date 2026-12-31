@@ -33,7 +33,7 @@ from config import Config, build_arg_parser, get_config
 # 0. HYPERPARAMETERS
 # ===========================================================================
 
-DATA_FILE = "data/input.txt"
+DATA_FILE = "data/input.jsonl"
 TOKENIZER_FILE = "tokenizer.json"
 TRAIN_BIN = "data/train.bin"
 VAL_BIN = "data/val.bin"
@@ -1424,11 +1424,15 @@ if __name__ == "__main__":
 
     if not os.path.exists(DATA_FILE):
         print(f"ERROR: Training data not found at '{DATA_FILE}'")
-        print("Create the file with some text and re-run.")
-        print()
-        print("Example:")
-        print("  mkdir data")
-        print("  python -c \"import urllib.request; urllib.request.urlretrieve('https://www.gutenberg.org/cache/epub/100/pg100.txt', 'data/input.txt')\"")
+        print(
+            "Pretraining data must be JSONL: one document per line with "
+            "stable 'id' and string 'text' fields."
+        )
+        print("Create a Wikipedia JSONL corpus with: python download_data.py")
+        print(
+            "Or prepare reviewed OpenAssistant documents with: "
+            "python prepare_oasst1_corpus.py"
+        )
         raise SystemExit(1)
 
     print(config)

@@ -36,7 +36,7 @@ def test_nano_preset_and_cli_overrides_are_applied_to_training():
     assert config.train.max_iters == 7
     assert config.train.warmup_iters == 1
     assert config.train.lr_decay_iters == 7
-    assert Path(config.paths.raw_text) == Path("test-data/input.txt")
+    assert Path(config.paths.raw_text) == Path("test-data/input.jsonl")
     assert Path(config.paths.train_bin) == Path("test-data/train.bin")
     assert config.paths.checkpoint == "test-output/checkpoint.pt"
     assert config.paths.tokenizer == "test-output/tokenizer.json"
@@ -76,7 +76,7 @@ def test_apply_config_updates_all_training_controls(monkeypatch):
 
     train.apply_config(config, device=args.device)
 
-    assert Path(train.DATA_FILE) == Path("custom-data/input.txt")
+    assert Path(train.DATA_FILE) == Path("custom-data/input.jsonl")
     assert Path(train.TRAIN_BIN) == Path("custom-data/train.bin")
     assert train.CHECKPOINT_PATH == "custom-output/model.pt"
     assert train.TOKENIZER_FILE == "custom-output/tokenizer.json"
@@ -201,11 +201,11 @@ def test_config_rejects_non_finite_optimizer_values():
 @pytest.mark.parametrize(
     ("first", "second", "path"),
     [
-        ("raw_text", "tokenizer", "data/input.txt"),
-        ("raw_text", "train_bin", "data/input.txt"),
+        ("raw_text", "tokenizer", "data/input.jsonl"),
+        ("raw_text", "train_bin", "data/input.jsonl"),
         ("train_bin", "val_bin", "data/shared.bin"),
         ("checkpoint", "tokenizer", "artifacts/shared.pt"),
-        ("checkpoint", "raw_text", "data/input.txt"),
+        ("checkpoint", "raw_text", "data/input.jsonl"),
     ],
 )
 def test_config_rejects_colliding_pretraining_paths(first, second, path):
@@ -225,8 +225,8 @@ def test_config_rejects_colliding_pretraining_paths(first, second, path):
 @pytest.mark.parametrize(
     ("data_dir", "file_path"),
     [
-        ("data/input.txt", "data/input.txt"),
-        ("data/input.txt/cache", "data/input.txt"),
+        ("data/input.jsonl", "data/input.jsonl"),
+        ("data/input.jsonl/cache", "data/input.jsonl"),
         ("data/tokenizer.json/cache", "data/tokenizer.json"),
     ],
 )

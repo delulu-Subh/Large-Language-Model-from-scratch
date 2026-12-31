@@ -134,7 +134,7 @@ jobs:
             | tee artifacts/oasst1-evaluation-preparation.json
           python prepare_oasst1_corpus.py \
             --max-messages 50000 \
-            --output data/pretraining/input.txt \
+            --output data/pretraining/input.jsonl \
             | tee artifacts/oasst1-pretraining-preparation.json
 
       - name: Measure the bundled base checkpoint

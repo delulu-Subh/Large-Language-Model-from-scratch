@@ -119,7 +119,7 @@ class PathConfig:
     Change these if you want to store files in different locations.
     """
     data_dir       : str = "data"              # folder for raw + tokenized data
-    raw_text       : str = "data/input.txt"    # training corpus
+    raw_text       : str = "data/input.jsonl"    # training corpus
     train_bin      : str = "data/train.bin"    # tokenized training data
     val_bin        : str = "data/val.bin"      # tokenized validation data
     tokenizer      : str = "tokenizer.json"    # saved tokenizer vocabulary
@@ -695,7 +695,7 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     # Paths
     if args.data_dir   is not None:
         cfg.paths.data_dir   = args.data_dir
-        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.txt")
+        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.jsonl")
         cfg.paths.train_bin  = os.path.join(args.data_dir, "train.bin")
         cfg.paths.val_bin    = os.path.join(args.data_dir, "val.bin")
     if args.checkpoint is not None: cfg.paths.checkpoint = args.checkpoint

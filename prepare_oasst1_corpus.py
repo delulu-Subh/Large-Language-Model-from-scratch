@@ -18,7 +18,7 @@ from prepare_oasst1 import (
     DATASET_ID, DATASET_LICENSE, DATASET_REVISION, build_sft_examples,
 )
 
-DEFAULT_OUTPUT = "data/pretraining/input.txt"
+DEFAULT_OUTPUT = "data/pretraining/input.jsonl"
 
 
 def build_pretraining_text(

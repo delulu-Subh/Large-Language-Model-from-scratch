@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-OUTPUT_FILE = "data/input.txt"
+OUTPUT_FILE = "data/input.jsonl"
 TARGET_MB = 1000  # approximately 1 GB
 
 
