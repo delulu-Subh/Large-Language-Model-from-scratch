@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -174,7 +175,7 @@ def write_token_splits(
                 )
 
         for split, path in destinations.items():
-            temporary[split].replace(path)
+            os.replace(temporary[split], path)
     finally:
         for path in temporary.values():
             if path.exists():
