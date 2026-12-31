@@ -365,7 +365,7 @@ class SQLiteConversationStore:
                 """
                 SELECT * FROM messages
                 WHERE conversation_id = ?
-                ORDER BY created_at ASC, rowid ASC
+                ORDER BY rowid ASC
                 """,
                 (conversation_id,),
             ).fetchall()

@@ -188,6 +188,52 @@ def test_failed_generation_keeps_unanswered_user_turn_for_retry(tmp_path):
         assert conversation["title"] == "This generation will fail."
 
 
+def test_message_history_uses_insertion_order_when_timestamps_move_backwards(
+    tmp_path,
+):
+    from api.store import SQLiteConversationStore
+
+    store = SQLiteConversationStore(tmp_path / "message-order.sqlite3")
+    try:
+        conversation = store.create_conversation()
+        conversation_id = conversation["id"]
+        inserted = [
+            store.add_message(conversation_id, "user", "First question"),
+            store.add_message(conversation_id, "assistant", "First answer"),
+            store.add_message(conversation_id, "user", "Second question"),
+            store.add_message(conversation_id, "assistant", "Second answer"),
+        ]
+
+        # Wall-clock timestamps can move backwards after clock correction.
+        with store._session() as connection:
+            for message, timestamp in zip(
+                inserted,
+                [
+                    "2030-01-01T00:00:00+00:00",
+                    "2020-01-01T00:00:00+00:00",
+                    "2040-01-01T00:00:00+00:00",
+                    "2010-01-01T00:00:00+00:00",
+                ],
+            ):
+                connection.execute(
+                    "UPDATE messages SET created_at = ? WHERE id = ?",
+                    (timestamp, message["id"]),
+                )
+
+        history = store.list_messages(conversation_id)
+        assert [message["id"] for message in history] == [
+            message["id"] for message in inserted
+        ]
+        assert [message["content"] for message in history] == [
+            "First question",
+            "First answer",
+            "Second question",
+            "Second answer",
+        ]
+    finally:
+        store.close()
+
+
 def test_in_memory_store_keeps_schema_between_connections(tmp_path):
     from api.store import SQLiteConversationStore
 
