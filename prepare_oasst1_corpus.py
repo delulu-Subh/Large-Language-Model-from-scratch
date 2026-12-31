@@ -92,7 +92,7 @@ def build_pretraining_documents(
             terminator = (
                 END_TURN_TOKEN if role == "assistant" else END_MESSAGE_TOKEN
             )
-            parts.append(f"{ROLE_TOKENS[role]}\\n{content}{terminator}\\n")
+            parts.append(f"{ROLE_TOKENS[role]}\n{content}{terminator}\n")
 
         tree_id = str(source["message_tree_id"])
         documents.append({
