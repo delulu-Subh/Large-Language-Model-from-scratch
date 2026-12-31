@@ -26,7 +26,7 @@ How to use it in your other files:
 
 Preset sizes (pass --preset when running train.py):
     nano    →  ~0.4M  params  (for smoke tests and CPU experiments)
-    small   →  ~10M   params  (good for experimenting on a GPU)
+    small   →  ~14M   params  (good for experimenting on a GPU)
     medium  →  ~85M   params  (GPT-2 small equivalent)
     large   →  ~350M  params  (GPT-2 medium equivalent, needs a good GPU)
 """
