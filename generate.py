@@ -55,6 +55,17 @@ DEVICE = "cuda" if torch.cuda.is_available() else \
          "mps"  if torch.backends.mps.is_available() else "cpu"
 
 
+def _tokenizer_vocab_size(tokenizer: BPETokenizer) -> int:
+    """Return vocabulary size for project tokenizers and lightweight test adapters."""
+    try:
+        return len(tokenizer)
+    except TypeError:
+        vocab = getattr(tokenizer, "vocab", None)
+        if not isinstance(vocab, dict):
+            raise TypeError("tokenizer must expose __len__() or a vocab mapping")
+        return len(vocab)
+
+
 def _validate_generation_settings(
     max_tokens: int,
     temperature: float,
@@ -207,7 +218,7 @@ def generate_text(
     device = next(model.parameters()).device
 
     _validate_generation_settings(
-        max_tokens, temperature, top_k, vocab_size=len(tokenizer)
+        max_tokens, temperature, top_k, vocab_size=_tokenizer_vocab_size(tokenizer)
     )
 
     # ── Encode the prompt ─────────────────────────────────────────────
@@ -267,7 +278,7 @@ def generate_streaming(
     from torch.nn import functional as F
 
     _validate_generation_settings(
-        max_tokens, temperature, top_k, vocab_size=len(tokenizer)
+        max_tokens, temperature, top_k, vocab_size=_tokenizer_vocab_size(tokenizer)
     )
     if model.training:
         raise RuntimeError(
