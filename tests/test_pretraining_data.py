@@ -661,6 +661,37 @@ def test_estimate_loss_rejects_non_finite_loss_and_restores_model_mode(
     assert model.training is initial_training_mode
 
 
+def test_estimate_test_loss_uses_only_held_out_documents_and_restores_mode(monkeypatch):
+    class FiniteLossModel:
+        def __init__(self):
+            self.training = True
+
+        def eval(self):
+            self.training = False
+
+        def train(self, mode=True):
+            self.training = mode
+
+        def __call__(self, inputs, targets=None):
+            return torch.zeros((1, 1, 2)), torch.tensor(0.75)
+
+    seen_splits = []
+    monkeypatch.setattr(train, "EVAL_ITERS", 2)
+
+    def test_batch(split, device):
+        seen_splits.append(split)
+        return (
+            torch.zeros((1, 1), dtype=torch.long),
+            torch.zeros((1, 1), dtype=torch.long),
+        )
+
+    monkeypatch.setattr(train, "get_batch", test_batch)
+    model = FiniteLossModel()
+    assert train.estimate_test_loss(model, "cpu") == pytest.approx(0.75)
+    assert seen_splits == ["test", "test"]
+    assert model.training is True
+
+
 def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_path):
     _source, _tokenizer, train_bin, val_bin, manifest = configure_paths(
         monkeypatch, tmp_path
