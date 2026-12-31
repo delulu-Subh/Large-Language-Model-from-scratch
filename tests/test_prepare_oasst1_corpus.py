@@ -12,7 +12,11 @@ from chat_format import (
 from tokenizer import BPETokenizer
 from prepare_oasst1_corpus import (
     DATASET_ID, DATASET_LICENSE, DATASET_REVISION,
-    build_pretraining_text, prepare_oasst1_corpus, write_text_atomic,
+    build_pretraining_text,
+    build_pretraining_documents,
+    prepare_oasst1_corpus,
+    write_documents_jsonl_atomic,
+    write_text_atomic,
 )
 
 
@@ -144,3 +148,49 @@ def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, m
     assert report["revision"] == DATASET_REVISION
     assert report["messages"] == 2
     assert report["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+
+
+def test_build_pretraining_documents_keeps_message_trees_atomic():
+    rows = [
+        _row("a-u", "prompter", "Question A", tree="tree-A", date="2023-01-01"),
+        _row("a-a", "assistant", "Answer A", tree="tree-A", date="2023-01-02"),
+        _row("b-u", "prompter", "Question B", tree="tree-B", date="2023-01-01"),
+        _row("b-a", "assistant", "Answer B", tree="tree-B", date="2023-01-02"),
+    ]
+    documents, message_count = build_pretraining_documents(rows, max_messages=2)
+
+    assert message_count == 2
+    assert len(documents) == 1
+    assert documents[0]["id"] == "oasst1:tree-A"
+    assert "Question A" in documents[0]["text"]
+    assert "Answer A" in documents[0]["text"]
+    assert "Question B" not in documents[0]["text"]
+
+
+def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path):
+    import json
+
+    output = tmp_path / "input.jsonl"
+    docs = [
+        {"id": "doc-1", "text": "hello\\nworld 東京"},
+        {"id": "doc-2", "text": "second document"},
+    ]
+    path = write_documents_jsonl_atomic(docs, output)
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert records == docs
+
+
+def test_write_documents_jsonl_rejects_duplicate_ids_without_replacing_existing(tmp_path):
+    output = tmp_path / "input.jsonl"
+    output.write_text('{"id":"previous","text":"known good"}\\n', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Duplicate pretraining document id"):
+        write_documents_jsonl_atomic(
+            [
+                {"id": "same", "text": "one"},
+                {"id": "same", "text": "two"},
+            ],
+            output,
+        )
+
+    assert output.read_text(encoding="utf-8") == '{"id":"previous","text":"known good"}\\n'
