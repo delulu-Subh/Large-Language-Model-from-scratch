@@ -1,7 +1,11 @@
 import json
+
 import pytest
 
-from download_data import savedef test_save_articles_atomically_replaces_existing_corpus(tmp_path):
+from download_data import save_articles
+
+
+def test_save_articles_atomically_replaces_existing_corpus(tmp_path):
     output = tmp_path / "input.jsonl"
     output.write_text("previous corpus", encoding="utf-8")
 
@@ -15,7 +19,8 @@ from download_data import savedef test_save_articles_atomically_replaces_existin
     )
 
     records = [
-        json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+        json.loads(line)
+        for line in output.read_text(encoding="utf-8").splitlines()
     ]
     assert records == [
         {"id": "article-1", "text": "First\n\nfirst article"}
@@ -27,11 +32,8 @@ from download_data import savedef test_save_articles_atomically_replaces_existin
     assert list(tmp_path.glob(".input.jsonl.*.tmp")) == []
 
 
-")) == []
-
-
 def test_save_articles_preserves_existing_corpus_when_stream_fails(tmp_path):
-    output = tmp_path / "input.txt"
+    output = tmp_path / "input.jsonl"
     output.write_text("known good corpus", encoding="utf-8")
 
     def interrupted_stream():
@@ -42,17 +44,27 @@ def test_save_articles_preserves_existing_corpus_when_stream_fails(tmp_path):
         save_articles(interrupted_stream(), output, target_bytes=10_000)
 
     assert output.read_text(encoding="utf-8") == "known good corpus"
-    assert list(tmp_path.glob(".input.txt.*.tmp")) == []
+    assert list(tmp_path.glob(".input.jsonl.*.tmp")) == []
 
 
 def test_save_articles_rejects_empty_stream_without_replacing_existing_file(
     tmp_path,
 ):
-    output = tmp_path / "input.txt"
+    output = tmp_path / "input.jsonl"
     output.write_text("known good corpus", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="no non-empty article text"):
         save_articles([{"text": "  "}, {"text": ""}], output)
 
     assert output.read_text(encoding="utf-8") == "known good corpus"
-    assert list(tmp_path.glob(".input.txt.*.tmp")) == []
+    assert list(tmp_path.glob(".input.jsonl.*.tmp")) == []
+
+
+def test_save_articles_requires_a_stable_document_id(tmp_path):
+    output = tmp_path / "input.jsonl"
+    output.write_text("known good corpus", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="stable id"):
+        save_articles([{"text": "article without identity"}], output)
+
+    assert output.read_text(encoding="utf-8") == "known good corpus"
