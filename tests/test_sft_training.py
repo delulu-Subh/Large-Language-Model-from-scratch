@@ -271,6 +271,8 @@ def test_sft_resume_matches_uninterrupted_training(
         encoding="utf-8",
     )
 
+    original_sample_batch = sft_module._sample_batch
+
     def make_args(output_path, steps, resume=False):
         args = build_parser().parse_args([])
         args.checkpoint = str(checkpoint_path)
@@ -389,7 +391,7 @@ def test_sft_resume_matches_uninterrupted_training(
     monkeypatch.setattr(
         checkpoint_utils, "save_checkpoint_atomic", fail_first_best_write
     )
-    monkeypatch.setattr(sft_module, "_sample_batch", _sample_batch)
+    monkeypatch.setattr(sft_module, "_sample_batch", original_sample_batch)
     set_validation_losses([4.0])
     with pytest.raises(OSError, match="simulated interruption"):
         train(make_args(crash_output, steps=1))
@@ -402,7 +404,6 @@ def test_sft_resume_matches_uninterrupted_training(
     from sft import validate_training_args
     validate_training_args(resume_args)
 
-    original_sample_batch = sft_module._sample_batch
     promotion_observed = []
 
     def check_promotion_before_training(*args):
