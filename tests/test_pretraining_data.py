@@ -11,8 +11,21 @@ def configure_paths(monkeypatch, tmp_path):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     source = data_dir / "input.txt"
+    sample_document = (
+        "the quick brown fox jumps over the lazy dog. café naïve 東京 🙂 "
+        * 18
+    )
     source.write_text(
-        ("the quick brown fox jumps over the lazy dog. café naïve 東京 🙂\n" * 100),
+        "".join(
+            json.dumps(
+                {
+                    "id": f"wiki-{index:04d}",
+                    "text": sample_document + f" Article {index}.",
+                },
+                ensure_ascii=False,
+            ) + "\\n"
+            for index in range(200)
+        ),
         encoding="utf-8",
     )
     tokenizer = tmp_path / "tokenizer.json"
@@ -27,7 +40,7 @@ def configure_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(train, "MANIFEST_FILE", str(manifest))
     monkeypatch.setattr(train, "TOKENIZER_SAMPLE_SIZE", 500)
     monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 280)
-    monkeypatch.setattr(train, "MAX_DATA_CHARS", 10_000)
+    monkeypatch.setattr(train, "MAX_DATA_CHARS", 1_000_000)
     monkeypatch.setattr(train, "TOKENIZE_CHUNK_CHARS", 73)
     monkeypatch.setattr(train, "BLOCK_SIZE", 16)
     monkeypatch.setattr(train, "VAL_SPLIT", 0.2)
@@ -40,29 +53,64 @@ def configure_paths(monkeypatch, tmp_path):
 def test_prepare_data_streams_tokens_and_writes_manifest(
     monkeypatch, tmp_path, chunk_size
 ):
-    source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+    source, tokenizer_path, train_bin, val_bin, manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
     monkeypatch.setattr(train, "TOKENIZE_CHUNK_CHARS", chunk_size)
     vocab_size = train.prepare_data()
 
+    test_bin = val_bin.with_name("test.bin")
     assert vocab_size == 280
-    assert train_bin.exists() and val_bin.exists()
+    assert all(path.exists() for path in (train_bin, val_bin, test_bin))
     report = json.loads(manifest.read_text(encoding="utf-8"))
-    assert report["total_tokens"] == report["train_tokens"] + report["val_tokens"]
-    assert train_bin.stat().st_size == report["train_tokens"] * 2
-    assert val_bin.stat().st_size == report["val_tokens"] * 2
+    assert report["total_tokens"] == sum(
+        report["splits"][split]["tokens"] for split in ("train", "val", "test")
+    )
     assert report["signature"]["source_size_bytes"] == source.stat().st_size
     assert report["signature"]["source_sha256"] == train._sha256_file(str(source))
-    assert report["train_sha256"] == train._sha256_file(str(train_bin))
-    assert report["val_sha256"] == train._sha256_file(str(val_bin))
+    assert report["signature"]["document_split"].startswith("sha256-document-id")
 
     from tokenizer import BPETokenizer
-    tokenizer = BPETokenizer.load(str(tokenizer))
-    expected_ids = tokenizer.encode(source.read_text(encoding="utf-8")[:10_000])
-    actual_ids = np.concatenate([
-        np.fromfile(train_bin, dtype=np.uint16),
-        np.fromfile(val_bin, dtype=np.uint16),
-    ]).astype(int).tolist()
-    assert actual_ids == expected_ids
+    tokenizer = BPETokenizer.load(str(tokenizer_path))
+    assert tokenizer.eos_token_id is not None
+    assert tokenizer.eos_token_id < len(tokenizer)
+
+    records = [
+        json.loads(line)
+        for line in source.read_text(encoding="utf-8").splitlines()
+    ]
+    expected_by_split = {"train": [], "val": [], "test": []}
+    document_ids = {"train": set(), "val": set(), "test": set()}
+    for record in records:
+        split = train._document_split(record["id"])
+        document_ids[split].add(record["id"])
+        expected_by_split[split].extend(
+            tokenizer.encode(record["text"]) + [tokenizer.eos_token_id]
+        )
+    assert all(document_ids[split] for split in expected_by_split)
+    assert not (
+        document_ids["train"] & document_ids["val"]
+        or document_ids["train"] & document_ids["test"]
+        or document_ids["val"] & document_ids["test"]
+    )
+
+    for split, token_path in (
+        ("train", train_bin), ("val", val_bin), ("test", test_bin)
+    ):
+        metadata = report["splits"][split]
+        index_path = token_path.with_name(token_path.name + ".idx")
+        assert token_path.stat().st_size == metadata["tokens"] * 2
+        assert index_path.stat().st_size == metadata["indexed_documents"] * 16
+        assert metadata["sha256"] == train._sha256_file(str(token_path))
+        assert metadata["index_sha256"] == train._sha256_file(str(index_path))
+        actual = np.fromfile(token_path, dtype=np.uint16).astype(int).tolist()
+        assert actual == expected_by_split[split]
+        ranges = np.fromfile(index_path, dtype=np.uint64).reshape(-1, 2)
+        all_ids = np.fromfile(token_path, dtype=np.uint16)
+        for token_start, token_length in ranges:
+            assert int(all_ids[token_start + token_length - 1]) == (
+                tokenizer.eos_token_id
+            )
 
 
 def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
@@ -71,13 +119,19 @@ def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
     train.get_batch("train", "cpu")  # hold an open memmap before regenerating
     before = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
 
-    source.write_text(source.read_text(encoding="utf-8") + "new data " * 100, encoding="utf-8")
+    with source.open("a", encoding="utf-8") as handle:
+        for index in range(200, 240):
+            handle.write(json.dumps({
+                "id": f"wiki-{index:04d}",
+                "text": "new data cache invalidation " * 50 + str(index),
+            }) + "\\n")
     train.prepare_data()
     after = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
 
     assert after > before
     assert train_bin.exists() and val_bin.exists()
     assert not train._DATA_CACHE
+    assert not train._INDEX_CACHE
 
 
 def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
@@ -95,7 +149,7 @@ def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
 
 def test_get_batch_rejects_unknown_split():
     with pytest.raises(ValueError, match="split must be"):
-        train.get_batch("test", "cpu")
+        train.get_batch("unknown", "cpu")
 
 
 def test_cache_signature_detects_tokenizer_content_change_with_same_metadata(
@@ -631,14 +685,14 @@ def test_prepare_data_rebuilds_same_size_corrupted_token_cache(monkeypatch, tmp_
     corrupted[len(corrupted) // 2] ^= 0x01
     train_bin.write_bytes(corrupted)
     assert train_bin.stat().st_size == len(original_train_bytes)
-    assert train._sha256_file(str(train_bin)) != before["train_sha256"]
+    assert train._sha256_file(str(train_bin)) != before["splits"]["train"]["sha256"]
 
     train.prepare_data()
 
     after = json.loads(manifest.read_text(encoding="utf-8"))
     assert train_bin.read_bytes() == original_train_bytes
-    assert after["train_sha256"] == train._sha256_file(str(train_bin))
-    assert after["val_sha256"] == train._sha256_file(str(val_bin))
+    assert after["splits"]["train"]["sha256"] == train._sha256_file(str(train_bin))
+    assert after["splits"]["val"]["sha256"] == train._sha256_file(str(val_bin))
 
 @pytest.mark.parametrize(
     ("max_iters", "save_interval", "expected_phase"),
