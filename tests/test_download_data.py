@@ -1,24 +1,33 @@
+import json
 import pytest
 
-from download_data import save_articles
-
-
-def test_save_articles_atomically_replaces_existing_corpus(tmp_path):
-    output = tmp_path / "input.txt"
+from download_data import savedef test_save_articles_atomically_replaces_existing_corpus(tmp_path):
+    output = tmp_path / "input.jsonl"
     output.write_text("previous corpus", encoding="utf-8")
 
     written = save_articles(
         [
-            {"text": "first article"},
-            {"text": "second article"},
+            {"id": "article-1", "title": "First", "text": "first article"},
+            {"id": "article-2", "title": "Second", "text": "second article"},
         ],
         output,
         target_bytes=1,
     )
 
-    assert output.read_text(encoding="utf-8") == "first article\n\n"
-    assert written == len("first article\n\n".encode("utf-8"))
-    assert list(tmp_path.glob(".input.txt.*.tmp")) == []
+    records = [
+        json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()
+    ]
+    assert records == [
+        {"id": "article-1", "text": "First\\n\\nfirst article"}
+    ]
+    expected_line = json.dumps(
+        records[0], ensure_ascii=False, separators=(",", ":")
+    ) + "\\n"
+    assert written == len(expected_line.encode("utf-8"))
+    assert list(tmp_path.glob(".input.jsonl.*.tmp")) == []
+
+
+")) == []
 
 
 def test_save_articles_preserves_existing_corpus_when_stream_fails(tmp_path):
@@ -26,7 +35,7 @@ def test_save_articles_preserves_existing_corpus_when_stream_fails(tmp_path):
     output.write_text("known good corpus", encoding="utf-8")
 
     def interrupted_stream():
-        yield {"text": "partial downloaded article"}
+        yield {"id": "article-1", "text": "partial downloaded article"}
         raise RuntimeError("simulated network interruption")
 
     with pytest.raises(RuntimeError, match="simulated network interruption"):

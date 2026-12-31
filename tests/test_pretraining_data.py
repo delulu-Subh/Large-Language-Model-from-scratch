@@ -23,7 +23,7 @@ def configure_paths(monkeypatch, tmp_path):
                     "text": sample_document + f" Article {index}.",
                 },
                 ensure_ascii=False,
-            ) + "\\n"
+            ) + "\n"
             for index in range(200)
         ),
         encoding="utf-8",
@@ -124,7 +124,7 @@ def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
             handle.write(json.dumps({
                 "id": f"wiki-{index:04d}",
                 "text": "new data cache invalidation " * 50 + str(index),
-            }) + "\\n")
+            }) + "\n")
     train.prepare_data()
     after = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
 

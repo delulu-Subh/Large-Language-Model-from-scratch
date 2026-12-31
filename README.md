@@ -79,8 +79,27 @@ hardware. It loads the checkpoint on CPU and does not start training.
 
 ## Pretrain a model from scratch
 
-Place a UTF-8 text corpus at data/input.txt, then run the CPU-friendly smoke
-profile:
+Pretraining input is a JSONL file with one document per line. Each record must
+contain a stable `id` and a `text` field. Do not concatenate unrelated
+articles or conversations into one text record. The preprocessing pipeline
+assigns complete documents deterministically to 80% training, 10% validation,
+and 10% test partitions by SHA-256 of the document ID. It trains the BPE
+vocabulary from training documents only, appends a reserved EOS token to each
+document, and creates disk-backed token arrays plus per-document indexes.
+Batch sampling remains inside a single indexed document. The test split is
+never sampled by the optimizer; it is available through `get_batch("test", ...)`
+for a final, separately invoked evaluation.
+
+For a Wikipedia corpus, install the optional dataset dependency and stream
+article records to JSONL:
+
+    python -m pip install -r requirements-data.txt
+    python download_data.py
+
+For a reviewed OpenAssistant pretraining corpus, use the pinned OASST1 importer
+described below; it emits one complete conversation tree per JSONL document.
+
+Run the CPU-friendly smoke profile:
 
     python train.py --preset nano --max_iters 2000 --device cpu
 
@@ -98,11 +117,16 @@ example:
 
 Use --data_dir to choose the raw and tokenized data directory, and --checkpoint
 and --tokenizer to choose artifact paths. Existing tokenizers must match the
-requested vocabulary size; choose a new tokenizer path when intentionally
-training a different vocabulary. Resume only with the same model architecture:
+requested total vocabulary size. Legacy tokenizer files remain readable; when
+used for new pretraining, they are upgraded with a reserved EOS ID and the
+effective model vocabulary is updated accordingly. Resume only with the same
+model architecture and the same source corpus, tokenizer, and split settings:
 
     python train.py --resume --preset nano --device cpu
 
+The cache manifest fingerprints the full JSONL source, tokenizer, split policy,
+token arrays, and per-document indexes. A missing or mismatched manifest
+forces preprocessing to rebuild instead of silently reusing stale token IDs.
 The active configuration and architecture are saved with each checkpoint.
 Inspect the resulting artifact before serving it:
 
