@@ -97,8 +97,11 @@ def test_prepare_data_streams_documents_and_writes_three_eos_terminated_splits(
     for split, path in paths.items():
         actual = np.fromfile(path, dtype=np.uint16).astype(int).tolist()
         assert actual == expected[split]
-        assert report["splits"][split]["documents"] == documents_by_split[split]
-        assert report["splits"][split]["tokens"] == len(expected[split])
+        metadata = report["splits"][split]
+        assert metadata["documents"] == documents_by_split[split]
+        assert metadata["tokens"] == len(expected[split])
+        assert len(metadata["ranges"]) == documents_by_split[split]
+        assert sum(item["length"] for item in metadata["ranges"]) == len(expected[split])
         assert report[f"{split}_sha256"] == train._sha256_file(str(path))
         assert path.stat().st_size == len(expected[split]) * 2
 
@@ -140,18 +143,65 @@ def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
     assert not train._DATA_CACHE
 
 
-def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
-    source, tokenizer, train_bin, val_bin, manifest = configure_paths(monkeypatch, tmp_path)
+def test_get_batch_returns_shifted_integer_tensors_with_masked_padding(
+    monkeypatch, tmp_path
+):
+    source, tokenizer, train_bin, val_bin, manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
     train.prepare_data()
+    monkeypatch.setattr(train, "BLOCK_SIZE", 512)
     train.clear_batch_cache()
 
     for split in ("train", "val", "test"):
         x, y = train.get_batch(split, "cpu")
-        assert x.shape == (2, 16)
-        assert y.shape == (2, 16)
+        assert x.shape == (2, 512)
+        assert y.shape == (2, 512)
         assert x.dtype == torch.long
         assert y.dtype == torch.long
-        assert torch.equal(x[:, 1:], y[:, :-1])
+        for row in range(2):
+            valid_targets = int((y[row] != -100).sum().item())
+            assert 1 <= valid_targets <= 512
+            assert torch.equal(x[row, 1:valid_targets], y[row, :valid_targets - 1])
+            assert torch.all(y[row, valid_targets:] == -100)
+
+
+def test_get_batch_never_crosses_document_boundaries(monkeypatch, tmp_path):
+    source, tokenizer_path, train_bin, val_bin, manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    train.prepare_data()
+    monkeypatch.setattr(train, "BLOCK_SIZE", 512)
+    train.clear_batch_cache()
+
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))["splits"]["train"]
+    tokens = np.fromfile(train_bin, dtype=np.uint16)
+    for _ in range(4):
+        x, y = train.get_batch("train", "cpu")
+        for row in range(x.shape[0]):
+            valid_count = int((y[row] != -100).sum().item())
+            input_row = x[row, :valid_count].numpy()
+            target_row = y[row, :valid_count].numpy()
+            matched_one_document = False
+            for item in metadata["ranges"]:
+                offset = item["offset"]
+                length = item["length"]
+                if length - 1 < valid_count:
+                    continue
+                for start in range(length - valid_count):
+                    expected_input = tokens[offset + start:offset + start + valid_count]
+                    expected_target = tokens[
+                        offset + start + 1:offset + start + valid_count + 1
+                    ]
+                    if (
+                        np.array_equal(input_row, expected_input)
+                        and np.array_equal(target_row, expected_target)
+                    ):
+                        matched_one_document = True
+                        break
+                if matched_one_document:
+                    break
+            assert matched_one_document, "sample contained tokens from more than one document"
 
 
 def test_get_batch_rejects_unknown_split():
