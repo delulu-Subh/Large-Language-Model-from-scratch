@@ -119,7 +119,7 @@ def test_incremental_stream_suppresses_stop_marker_and_preserves_unicode():
     assert END_TURN_TOKEN not in "".join(chunks)
 
 
-def test_incremental_stream_flushes_partial_stop_prefix_at_token_limit():
+def test_incremental_stream_suppresses_partial_stop_prefix_at_token_limit():
     tokenizer = ByteTokenizer()
     partial = "answer<|end"
     model = ScriptedModel(partial)
@@ -132,7 +132,8 @@ def test_incremental_stream_flushes_partial_stop_prefix_at_token_limit():
         top_k=1,
         top_p=1.0,
     ))
-    assert "".join(chunks) == partial
+    assert "".join(chunks) == "answer"
+    assert "<|" not in "".join(chunks)
 
 
 def test_streaming_runs_model_forward_with_gradients_disabled():
