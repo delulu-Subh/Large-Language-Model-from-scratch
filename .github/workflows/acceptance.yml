@@ -78,8 +78,7 @@ jobs:
                 exit 1
               fi
               artifact_present=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" \
-                --jq --arg expected_name "minigpt-oasst1-sft-${run_number}" \
-                'any(.artifacts[]; .name == $expected_name and .expired == false)')
+                --jq "any(.artifacts[]; .name == \"minigpt-oasst1-sft-${run_number}\" and .expired == false)")
               if [[ "$artifact_present" != "true" ]]; then
                 echo "The successful SFT run did not publish its expected checkpoint artifact."
                 exit 1
