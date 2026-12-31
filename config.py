@@ -320,10 +320,10 @@ class Config:
                 f"n_head={m.n_embd // (m.n_embd // m.n_head)}."
             )
 
-        if not 256 < m.vocab_size <= 65_536:
+        if not 256 < m.vocab_size <= 65_535:
             raise ValueError(
-                f"vocab_size ({m.vocab_size}) must be between 257 and 65,536 "
-                "because pretraining token caches use unsigned 16-bit IDs."
+                f"vocab_size ({m.vocab_size}) must be between 257 and 65,535 "
+                "so the reserved EOS token also fits in unsigned 16-bit IDs."
             )
 
         if m.block_size < 8:
