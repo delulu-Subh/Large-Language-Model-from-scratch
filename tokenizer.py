@@ -387,11 +387,15 @@ class BPETokenizer:
         """
         # Structural tokens have no byte representation and are omitted from
         # rendered text. In particular, EOS is a generation boundary rather
-        # than printable user content.
-        raw_bytes: bytes = b"".join(
-            self.vocab[token_id] for token_id in ids if token_id in self.vocab
-        )
-        return raw_bytes.decode("utf-8", errors="replace")
+        # than printable user content. Unknown IDs still fail loudly.
+        special_ids = set(self.special_tokens.values())
+        pieces: list[bytes] = []
+        for token_id in ids:
+            if token_id in self.vocab:
+                pieces.append(self.vocab[token_id])
+            elif token_id not in special_ids:
+                raise KeyError(f"Unknown tokenizer token ID: {token_id}")
+        return b"".join(pieces).decode("utf-8", errors="replace")
 
     # ------------------------------------------------------------------
     # 4. SAVE
