@@ -231,6 +231,18 @@ def _iter_reply_chunks_impl(
                 yield chunk
 
     if pending:
+        # Generation may stop at max_new_tokens in the middle of the textual
+        # end marker. Keep that possible prefix buffered during streaming, and
+        # discard it here rather than leaking a partial control token to users.
+        incomplete_stop_prefix = 0
+        for prefix_length in range(min(len(stop_ids), len(pending)), 0, -1):
+            if pending[-prefix_length:] == stop_ids[:prefix_length]:
+                incomplete_stop_prefix = prefix_length
+                break
+        if incomplete_stop_prefix:
+            del pending[-incomplete_stop_prefix:]
+
+    if pending:
         chunk = decoder.decode(
             b"".join(tokenizer.vocab[item] for item in pending),
             final=False,
