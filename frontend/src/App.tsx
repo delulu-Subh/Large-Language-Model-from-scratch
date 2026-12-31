@@ -53,8 +53,13 @@ type GenerationSettings = {
   max_new_tokens: number;
 };
 
+const DEFAULT_SYSTEM_PROMPT =
+  "You are MiniGPT, a helpful and accurate assistant. Be clear and concise. Admit uncertainty.";
+const LEGACY_DEFAULT_SYSTEM_PROMPT =
+  "You are MiniGPT, a concise and careful conversational assistant. Answer using the information you know. If you are uncertain, say so. Do not invent facts, sources, or capabilities.";
+
 const DEFAULT_SETTINGS: GenerationSettings = {
-  system_prompt: "You are MiniGPT, a concise and careful conversational assistant. Answer using the information you know. If you are uncertain, say so. Do not invent facts, sources, or capabilities.",
+  system_prompt: DEFAULT_SYSTEM_PROMPT,
   temperature: 0.7,
   top_k: 40,
   top_p: 0.9,
@@ -88,7 +93,11 @@ function loadGenerationSettings(): GenerationSettings {
     return {
       system_prompt:
         typeof value.system_prompt === "string"
-          ? value.system_prompt.slice(0, 4000)
+          ? (
+            value.system_prompt === LEGACY_DEFAULT_SYSTEM_PROMPT
+              ? DEFAULT_SYSTEM_PROMPT
+              : value.system_prompt.slice(0, 4000)
+          )
           : DEFAULT_SETTINGS.system_prompt,
       temperature:
         finiteNumber(value.temperature)
