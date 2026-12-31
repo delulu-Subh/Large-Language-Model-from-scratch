@@ -319,8 +319,10 @@ def test_config_rejects_vocab_size_that_overflows_uint16_cache():
     with pytest.raises(ValueError, match="unsigned 16-bit IDs"):
         get_config(parser.parse_args(["--vocab_size", "65537"]))
 
-    maximum = get_config(parser.parse_args(["--vocab_size", "65536"]))
-    assert maximum.model.vocab_size == 65536
+    maximum = get_config(parser.parse_args(["--vocab_size", "65535"]))
+    assert maximum.model.vocab_size == 65535
+    with pytest.raises(ValueError, match="reserved EOS token"):
+        get_config(parser.parse_args(["--vocab_size", "65536"]))
 
 
 def test_pretraining_rng_state_round_trips_numpy_and_torch_sequences(preserve_global_rng_state):
