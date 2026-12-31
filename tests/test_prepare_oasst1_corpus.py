@@ -1,12 +1,15 @@
 import hashlib
 import sys
+from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from chat_format import (
     ASSISTANT_TOKEN, END_MESSAGE_TOKEN, END_TURN_TOKEN, USER_TOKEN,
+    encode_messages,
 )
+from tokenizer import BPETokenizer
 from prepare_oasst1_corpus import (
     DATASET_ID, DATASET_LICENSE, DATASET_REVISION,
     build_pretraining_text, prepare_oasst1_corpus, write_text_atomic,
@@ -69,6 +72,29 @@ def test_build_pretraining_text_escapes_structural_markers():
         _row("a1", "assistant", "A response."),
     ])
     assert r"<\|assistant|>" in corpus
+
+
+def test_pretraining_corpus_token_ids_match_sft_serialization():
+    repository_root = Path(__file__).resolve().parents[1]
+    tokenizer = BPETokenizer.load(repository_root / "tokenizer.json")
+    rows = [
+        _row("u1", "prompter", "What is BPE?"),
+        _row("a1", "assistant", "BPE merges byte pairs, including café bytes."),
+    ]
+    corpus, count = build_pretraining_text(rows)
+    messages = [
+        {"role": "user", "content": "What is BPE?"},
+        {
+            "role": "assistant",
+            "content": "BPE merges byte pairs, including café bytes.",
+        },
+    ]
+
+    corpus_ids = tokenizer.encode(corpus)
+    sft_ids, _ = encode_messages(tokenizer, messages)
+
+    assert count == 2
+    assert corpus_ids == sft_ids
 
 
 def test_build_pretraining_text_rejects_duplicate_ids_and_small_input():
