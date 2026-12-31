@@ -222,6 +222,7 @@ def prepare_data() -> int:
         )
 
     tokenizer_was_present = os.path.exists(TOKENIZER_FILE)
+    tokenizer_needs_save = not tokenizer_was_present
     if tokenizer_was_present:
         print(f"Loading tokenizer from {TOKENIZER_FILE} ...")
         tok = BPETokenizer.load(TOKENIZER_FILE)
@@ -257,7 +258,9 @@ def prepare_data() -> int:
     eos_token_id = tok.eos_token_id
     if eos_token_id is None:
         eos_token_id = tok.add_special_token(EOS_TOKEN)
-    tok.save(TOKENIZER_FILE)
+        tokenizer_needs_save = True
+    if tokenizer_needs_save:
+        tok.save(TOKENIZER_FILE)
 
     vocab_size = len(tok)
     if vocab_size > np.iinfo(np.uint16).max + 1:
