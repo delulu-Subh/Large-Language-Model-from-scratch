@@ -54,6 +54,7 @@ def test_apply_config_updates_all_training_controls(monkeypatch):
         "--save_interval", "4",
         "--eval_iters", "1",
         "--log_interval", "1",
+        "--val_split", "0.2",
         "--device", "cpu",
         "--data_dir", "custom-data",
         "--checkpoint", "custom-output/model.pt",
@@ -64,7 +65,7 @@ def test_apply_config_updates_all_training_controls(monkeypatch):
     globals_to_restore = [
         "DATA_FILE", "TOKENIZER_FILE", "TRAIN_BIN", "VAL_BIN", "TEST_BIN",
         "CHECKPOINT_PATH", "MANIFEST_FILE", "TOKENIZER_VOCAB_SIZE",
-        "VAL_SPLIT", "BLOCK_SIZE", "N_LAYER", "N_HEAD", "N_EMBD",
+        "TRAIN_SPLIT", "VAL_SPLIT", "BLOCK_SIZE", "N_LAYER", "N_HEAD", "N_EMBD",
         "DROPOUT", "BIAS", "BATCH_SIZE", "MAX_ITERS",
         "LEARNING_RATE", "WEIGHT_DECAY", "BETA1", "BETA2",
         "GRAD_CLIP", "WARMUP_ITERS", "LR_DECAY_ITERS", "MIN_LR",
@@ -81,6 +82,8 @@ def test_apply_config_updates_all_training_controls(monkeypatch):
     assert Path(train.TRAIN_BIN) == Path("custom-data/train.bin")
     assert train.CHECKPOINT_PATH == "custom-output/model.pt"
     assert train.TOKENIZER_FILE == "custom-output/tokenizer.json"
+    assert train.VAL_SPLIT == pytest.approx(0.2)
+    assert train.TRAIN_SPLIT == pytest.approx(0.7)
     assert train.BATCH_SIZE == 3
     assert train.MAX_ITERS == 9
     assert train.BLOCK_SIZE == 128
