@@ -78,8 +78,13 @@ def test_pretraining_corpus_token_ids_match_sft_serialization():
     repository_root = Path(__file__).resolve().parents[1]
     tokenizer = BPETokenizer.load(repository_root / "tokenizer.json")
     rows = [
-        _row("u1", "prompter", "What is BPE?"),
-        _row("a1", "assistant", "BPE merges byte pairs, including café bytes."),
+        _row("u1", "prompter", "What is BPE?", date="2023-01-01"),
+        _row(
+            "a1",
+            "assistant",
+            "BPE merges byte pairs, including café bytes.",
+            date="2023-01-02",
+        ),
     ]
     corpus, count = build_pretraining_text(rows)
     messages = [
