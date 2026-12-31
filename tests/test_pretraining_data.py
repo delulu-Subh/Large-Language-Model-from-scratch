@@ -742,3 +742,70 @@ def test_final_checkpoint_preserves_rng_for_the_next_resume_boundary(
     finally:
         train.clear_batch_cache()
 
+def test_pretraining_best_checkpoint_is_not_overwritten_by_worse_resume_state(
+    monkeypatch, tmp_path
+):
+    from checkpoint_utils import load_model_checkpoint
+    from model import GPT, GPTConfig
+
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"test": "tokenizer"}', encoding="utf-8")
+    resume_path = tmp_path / "pretrained.pt"
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(resume_path))
+    monkeypatch.setattr(train, "ACTIVE_CONFIG", {"preset": "test"})
+
+    config = GPTConfig(
+        vocab_size=280,
+        block_size=16,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    best_path = train._best_checkpoint_path()
+
+    train.save_checkpoint(
+        model, optimizer, step=1, val_loss=0.5, best_val_loss=0.5
+    )
+    first_best = torch.load(best_path, map_location="cpu", weights_only=True)
+    first_best_state = {
+        name: tensor.clone()
+        for name, tensor in first_best["model"].items()
+    }
+
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.add_(1.0)
+
+    train.save_checkpoint(
+        model, optimizer, step=2, val_loss=0.8, best_val_loss=0.5
+    )
+    latest = torch.load(resume_path, map_location="cpu", weights_only=True)
+    retained_best = torch.load(best_path, map_location="cpu", weights_only=True)
+
+    assert latest["step"] == 2
+    assert latest["val_loss"] == 0.8
+    assert latest["best_val_loss"] == 0.5
+    assert retained_best["step"] == 1
+    assert retained_best["val_loss"] == 0.5
+    assert retained_best["checkpoint_kind"] == "best_validation"
+    for name, tensor in first_best_state.items():
+        assert torch.equal(retained_best["model"][name], tensor)
+
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.add_(1.0)
+    train.save_checkpoint(
+        model, optimizer, step=3, val_loss=0.4, best_val_loss=0.4
+    )
+    improved_best = torch.load(best_path, map_location="cpu", weights_only=True)
+    assert improved_best["step"] == 3
+    assert improved_best["val_loss"] == 0.4
+
+    loaded, metadata = load_model_checkpoint(best_path, "cpu")
+    assert metadata["step"] == 3
+    assert metadata["training"]["method"] == "causal_lm_pretraining"
+    assert loaded.config == config
