@@ -111,24 +111,13 @@ def _path_score(path: list[Mapping[str, Any]]) -> tuple[Any, ...]:
     )
 
 
-def build_sft_examples(
+def build_best_ranked_conversations(
     rows: Iterable[Mapping[str, Any]],
     *,
-    max_conversations: int = 5000,
-    seed: int = 1337,
     language: str = "en",
     split: str = "train",
 ) -> list[dict[str, Any]]:
-    """Reconstruct one best-ranked, complete assistant path per OASST tree.
-
-    Keeping one path per message tree prevents sibling assistant answers from
-    leaking across the conversation-level train/validation split performed by
-    sft.py.
-    """
-    if type(max_conversations) is not int or max_conversations < 1:
-        raise ValueError("max_conversations must be a positive integer")
-    if type(seed) is not int or seed < 0:
-        raise ValueError("seed must be a non-negative integer")
+    """Reconstruct one best-ranked complete assistant path per OASST tree."""
     if not isinstance(language, str) or not language.strip():
         raise ValueError("language must be a non-empty string")
     if not isinstance(split, str) or not split.strip():
@@ -235,13 +224,10 @@ def build_sft_examples(
         ):
             continue
 
-        # Match the serving runtime: every training and held-out prompt starts
-        # with the same compact system instruction used by the application.
         messages = [
             {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
             *conversation_messages,
         ]
-
         examples.append({
             "messages": messages,
             "source": {
@@ -255,6 +241,28 @@ def build_sft_examples(
         })
         seen_tree_ids.add(tree_id)
 
+    return examples
+
+
+def build_sft_examples(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    max_conversations: int = 5000,
+    seed: int = 1337,
+    language: str = "en",
+    split: str = "train",
+) -> list[dict[str, Any]]:
+    """Build one best-ranked, complete assistant path per OASST tree."""
+    if type(max_conversations) is not int or max_conversations < 1:
+        raise ValueError("max_conversations must be a positive integer")
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a non-negative integer")
+
+    examples = build_best_ranked_conversations(
+        rows,
+        language=language,
+        split=split,
+    )
     if len(examples) < 2:
         raise ValueError(
             "Fewer than two eligible English OASST conversations remained. "
