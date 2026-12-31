@@ -8,7 +8,7 @@ import pytest
 
 from chat_format import (
     ASSISTANT_TOKEN, DEFAULT_SYSTEM_PROMPT, END_MESSAGE_TOKEN, END_TURN_TOKEN,
-    USER_TOKEN, encode_messages,
+    SYSTEM_TOKEN, USER_TOKEN, encode_messages,
 )
 from tokenizer import BPETokenizer
 from prepare_oasst1_corpus import (
@@ -57,6 +57,7 @@ def test_build_pretraining_text_filters_and_serializes_messages():
     corpus, count = build_pretraining_text(rows, max_messages=20)
     assert count == 2
     assert corpus == (
+        f"{SYSTEM_TOKEN}\n{DEFAULT_SYSTEM_PROMPT}{END_MESSAGE_TOKEN}\n"
         f"{USER_TOKEN}\nA question?{END_MESSAGE_TOKEN}\n"
         f"{ASSISTANT_TOKEN}\nA useful answer.{END_TURN_TOKEN}\n"
     )
@@ -93,6 +94,7 @@ def test_pretraining_corpus_token_ids_match_sft_serialization():
             "a1",
             "assistant",
             "BPE merges byte pairs, including café bytes; literal <|assistant|> and <|end_of_turn|> strings remain content.",
+            parent="u1",
             date="2023-01-02",
         ),
     ]
