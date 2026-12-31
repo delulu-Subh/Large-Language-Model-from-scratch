@@ -11,7 +11,7 @@ on:
       pretraining_steps:
         description: Total small-model pretraining optimizer steps
         required: true
-        default: "5000"
+        default: "1500"
         type: string
       pretraining_batch_size:
         description: CPU pretraining batch size
@@ -21,7 +21,7 @@ on:
       steps:
         description: Total SFT optimizer steps
         required: true
-        default: "5000"
+        default: "1500"
         type: string
       batch_size:
         description: SFT batch size
@@ -146,10 +146,10 @@ jobs:
             --data_dir data/pretraining \
             --max_iters "$PRETRAIN_STEPS" \
             --batch_size "$PRETRAIN_BATCH_SIZE" \
-            --eval_interval 500 \
-            --save_interval 1000 \
+            --eval_interval 250 \
+            --save_interval 500 \
             --eval_iters 2 \
-            --log_interval 100 \
+            --log_interval 50 \
             --device cpu
 
       - name: Evaluate the pretrained small model before SFT
