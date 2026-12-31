@@ -13,6 +13,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from chat_format import DEFAULT_SYSTEM_PROMPT
+
 DATASET_ID = "OpenAssistant/oasst1"
 DATASET_REVISION = "fdf72ae0827c1cda404aff25b6603abec9e3399b"
 DATASET_LICENSE = "Apache-2.0"
@@ -214,7 +216,7 @@ def build_sft_examples(
         if best_path is None:
             continue
 
-        messages = [
+        conversation_messages = [
             {
                 "role": "user" if row["role"] == "prompter" else "assistant",
                 "content": row["text"].strip(),
@@ -222,12 +224,23 @@ def build_sft_examples(
             for row in best_path
         ]
         if any(
-            messages[index]["role"] == messages[index - 1]["role"]
-            for index in range(1, len(messages))
+            conversation_messages[index]["role"]
+            == conversation_messages[index - 1]["role"]
+            for index in range(1, len(conversation_messages))
         ):
             continue
-        if messages[0]["role"] != "user" or messages[-1]["role"] != "assistant":
+        if (
+            conversation_messages[0]["role"] != "user"
+            or conversation_messages[-1]["role"] != "assistant"
+        ):
             continue
+
+        # Match the serving runtime: every training and held-out prompt starts
+        # with the same compact system instruction used by the application.
+        messages = [
+            {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
+            *conversation_messages,
+        ]
 
         examples.append({
             "messages": messages,

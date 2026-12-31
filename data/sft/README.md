@@ -24,7 +24,9 @@ keeps reviewed English, non-synthetic messages marked ready for export,
 excludes deleted messages and positive spam/PII/inappropriate-content flags,
 and picks one
 best-ranked complete assistant path per tree to avoid sibling-answer leakage
-across the SFT trainer's train/validation split.
+across the SFT trainer's train/validation split. It prepends the same compact
+default system instruction used by the chat application, so training and
+serving use matching conversation prefixes.
 
 Install its optional dependency and prepare a 5,000-conversation subset:
 

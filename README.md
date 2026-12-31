@@ -162,7 +162,7 @@ For a reproducible CPU run on GitHub Actions, the branch also includes the
 separate validation references, records a base-checkpoint evaluation, runs
 assistant-only SFT, evaluates the resulting checkpoint on the held-out split,
 and uploads the checkpoint plus reports as a 30-day artifact. The workflow
-defaults to 5,000 conversations, 1,000 optimizer steps, and batch size 8; its
+defaults to up to 5,000 eligible conversations, 5,000 optimizer steps, and batch size 8; its
 inputs enforce conservative upper bounds to protect the runner. This produces
 an experimental checkpoint, not a claim of production assistant quality.
 

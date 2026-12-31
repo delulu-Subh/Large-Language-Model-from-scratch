@@ -51,7 +51,7 @@ jobs:
       OPENBLAS_NUM_THREADS: "2"
       TOKENIZERS_PARALLELISM: "false"
       MAX_CONVERSATIONS: ${{ inputs.max_conversations || '5000' }}
-      TRAIN_STEPS: ${{ inputs.steps || '1000' }}
+      TRAIN_STEPS: ${{ inputs.steps || '5000' }}
       BATCH_SIZE: ${{ inputs.batch_size || '8' }}
 
     steps:
@@ -127,7 +127,7 @@ jobs:
             --output artifacts/minigpt-sft.pt \
             --steps "$TRAIN_STEPS" \
             --batch-size "$BATCH_SIZE" \
-            --eval-interval 100 \
+            --eval-interval 250 \
             --eval-batches 10 \
             --device cpu
 

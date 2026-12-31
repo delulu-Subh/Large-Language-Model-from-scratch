@@ -5,6 +5,7 @@ from types import ModuleType
 
 import pytest
 
+from chat_format import DEFAULT_SYSTEM_PROMPT
 from prepare_oasst1 import (
     DATASET_ID,
     DATASET_LICENSE,
@@ -110,10 +111,14 @@ def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
         item for item in examples
         if item["source"]["message_tree_id"] == "tree-1"
     )
-    assert [message["role"] for message in first["messages"]] == [
+    assert first["messages"][0] == {
+        "role": "system",
+        "content": DEFAULT_SYSTEM_PROMPT,
+    }
+    assert [message["role"] for message in first["messages"][1:]] == [
         "user", "assistant", "user", "assistant"
     ]
-    assert [message["content"] for message in first["messages"]] == [
+    assert [message["content"] for message in first["messages"][1:]] == [
         "Explain lists.",
         "A list is ordered.",
         "And tuples?",
@@ -192,10 +197,14 @@ def test_build_oasst1_evaluation_examples_uses_final_assistant_as_reference():
     examples = build_oasst1_evaluation_examples(rows, max_examples=10, seed=3)
 
     assert len(examples) == 2
-    first = next(example for example in examples if len(example["messages"]) == 3)
+    first = next(example for example in examples if len(example["messages"]) == 4)
     assert [message["role"] for message in first["messages"]] == [
-        "user", "assistant", "user"
+        "system", "user", "assistant", "user"
     ]
+    assert first["messages"][0] == {
+        "role": "system",
+        "content": DEFAULT_SYSTEM_PROMPT,
+    }
     assert first["reference"] == "Second answer."
     assert first["category"] == "oasst1_validation"
     assert first["source"]["split"] == "validation"

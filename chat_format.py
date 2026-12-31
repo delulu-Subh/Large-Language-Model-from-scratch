@@ -23,9 +23,8 @@ ROLE_TOKENS = {
 }
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are MiniGPT, a concise and careful conversational assistant. "
-    "Answer using the information you know. If you are uncertain, say so. "
-    "Do not invent facts, sources, or capabilities."
+    "You are MiniGPT, a helpful and accurate assistant. "
+    "Be clear and concise. Admit uncertainty."
 )
 
 # Structural markers are plain text in the current tokenizer. Escape their
