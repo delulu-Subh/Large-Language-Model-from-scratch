@@ -269,3 +269,31 @@ def test_sampling_rejects_non_finite_temperature():
                 temperature=temperature,
                 max_new_tokens=2,
             ))
+
+def test_chat_uses_kv_cache_for_single_token_decode_steps():
+    tokenizer = ByteTokenizer()
+    model = ScriptedModel("hello")
+    cache_input_lengths = []
+
+    def forward_cached(input_ids, past_key_values=None):
+        cache_input_lengths.append(input_ids.shape[1])
+        logits, _ = model(input_ids)
+        return logits, {"decode_step": len(cache_input_lengths)}
+
+    model.forward_cached = forward_cached
+    chunks = list(iter_reply_chunks(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Return hello."}],
+        max_new_tokens=5,
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+        greedy=True,
+    ))
+
+    assert "".join(chunks) == "hello"
+    assert model.calls == 5
+    assert cache_input_lengths[0] > 1
+    assert cache_input_lengths[1:] == [1, 1, 1, 1]
+

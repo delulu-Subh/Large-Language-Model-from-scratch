@@ -155,59 +155,79 @@ class CausalSelfAttention(nn.Module):
             persistent=False,
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            x : (batch_size, seq_len, n_embd)
-        Returns:
-            y : (batch_size, seq_len, n_embd)  — same shape
-        """
-        B, T, C = x.shape   # batch, sequence length, embedding dim
+    def forward(
+        self,
+        x: torch.Tensor,
+        past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
+        *,
+        use_cache: bool = False,
+    ) -> (
+        torch.Tensor
+        | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]
+    ):
+        """Apply attention to new tokens, optionally reusing cached K/V tensors."""
+        B, T, C = x.shape
+        qkv = self.c_attn(x)
+        q, k, v = qkv.split(self.n_embd, dim=2)
 
-        # ── Step 1: Compute Q, K, V for all heads at once ────────────
-        # c_attn maps each token's embedding to [Q | K | V]
-        qkv = self.c_attn(x)                    # (B, T, 3*C)
-        q, k, v = qkv.split(self.n_embd, dim=2) # each: (B, T, C)
-
-        # ── Step 2: Reshape for multi-head attention ─────────────────
-        # Split C into (n_head, head_dim) and transpose so the shape
-        # becomes (B, n_head, T, head_dim).
-        # Each head independently processes head_dim features.
         head_dim = C // self.n_head
-        q = q.view(B, T, self.n_head, head_dim).transpose(1, 2)  # (B, nh, T, hd)
+        q = q.view(B, T, self.n_head, head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_head, head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_head, head_dim).transpose(1, 2)
 
-        # ── Step 3: Scaled dot-product attention ─────────────────────
-        # Attention score: how much should token i attend to token j?
-        #   score(i,j) = (Q[i] · K[j]) / sqrt(head_dim)
-        # The 1/sqrt(head_dim) scaling prevents the dot products from
-        # getting too large (which would push softmax into saturation).
+        past_length = 0
+        if past_key_value is not None:
+            if (
+                not isinstance(past_key_value, (tuple, list))
+                or len(past_key_value) != 2
+            ):
+                raise ValueError(
+                    "Attention cache entry must contain key and value tensors"
+                )
+            past_key, past_value = past_key_value
+            if (
+                not isinstance(past_key, torch.Tensor)
+                or not isinstance(past_value, torch.Tensor)
+                or past_key.ndim != 4
+                or past_value.ndim != 4
+                or past_key.shape != past_value.shape
+            ):
+                raise ValueError("Attention cache key/value tensors have invalid shapes")
+            if (
+                tuple(past_key.shape[:2]) != (B, self.n_head)
+                or past_key.shape[-1] != head_dim
+                or past_key.device != k.device
+                or past_value.device != v.device
+                or past_key.dtype != k.dtype
+                or past_value.dtype != v.dtype
+            ):
+                raise ValueError(
+                    "Attention cache dimensions, device or dtype do not match the input"
+                )
+            past_length = past_key.shape[-2]
+            if past_length < 1:
+                raise ValueError("Attention cache must contain at least one past token")
+            k = torch.cat((past_key, k), dim=-2)
+            v = torch.cat((past_value, v), dim=-2)
+
+        total_length = past_length + T
+        if total_length > self.mask.shape[-1]:
+            raise ValueError("Cached sequence exceeds the model context window")
 
         scale = 1.0 / math.sqrt(head_dim)
-        att = (q @ k.transpose(-2, -1)) * scale  # (B, nh, T, T)
+        att = (q @ k.transpose(-2, -1)) * scale
+        causal_mask = self.mask[:, :, past_length:total_length, :total_length]
+        att = att.masked_fill(~causal_mask, float("-inf"))
 
-        # ── Step 4: Apply causal mask ────────────────────────────────
-        # Fill future positions with -inf so softmax gives them 0 weight.
-        att = att.masked_fill(~self.mask[:, :, :T, :T], float("-inf"))
-
-        # ── Step 5: Softmax → attention weights ──────────────────────
-        att = F.softmax(att, dim=-1)   # (B, nh, T, T)  — rows sum to 1
+        att = F.softmax(att, dim=-1)
         att = self.attn_dropout(att)
-
-        # ── Step 6: Weighted sum of values ───────────────────────────
-        # For each query token, take a weighted combination of all value vectors.
-        y = att @ v                            # (B, nh, T, head_dim)
-
-        # ── Step 7: Re-assemble all heads ────────────────────────────
-        # Transpose back and merge the head dimension → (B, T, C)
+        y = att @ v
         y = y.transpose(1, 2).contiguous().view(B, T, C)
-
-        # ── Step 8: Output projection ────────────────────────────────
         y = self.resid_dropout(self.c_proj(y))
 
+        if use_cache:
+            return y, (k, v)
         return y
-
 
 # ---------------------------------------------------------------------------
 # 2.  Feed-Forward Network (FFN / MLP)
@@ -269,13 +289,29 @@ class TransformerBlock(nn.Module):
         self.ln2 = nn.LayerNorm(config.n_embd, bias=config.bias)
         self.ffn  = FeedForward(config)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # Attention sub-layer with residual
-        x = x + self.attn(self.ln1(x))
-        # Feed-forward sub-layer with residual
+    def forward(
+        self,
+        x: torch.Tensor,
+        past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
+        *,
+        use_cache: bool = False,
+    ) -> torch.Tensor | tuple[
+        torch.Tensor, tuple[torch.Tensor, torch.Tensor]
+    ]:
+        attention_input = self.ln1(x)
+        if use_cache:
+            attention_output, present_key_value = self.attn(
+                attention_input,
+                past_key_value,
+                use_cache=True,
+            )
+        else:
+            attention_output = self.attn(attention_input, past_key_value)
+        x = x + attention_output
         x = x + self.ffn(self.ln2(x))
+        if use_cache:
+            return x, present_key_value
         return x
-
 
 # ---------------------------------------------------------------------------
 # 4.  GPT  —  the full model
@@ -355,7 +391,19 @@ class GPT(nn.Module):
         self,
         idx: torch.Tensor,
         targets: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        *,
+        past_key_values: tuple[
+            tuple[torch.Tensor, torch.Tensor], ...
+        ] | None = None,
+        use_cache: bool = False,
+    ) -> (
+        tuple[torch.Tensor, torch.Tensor | None]
+        | tuple[
+            torch.Tensor,
+            torch.Tensor | None,
+            tuple[tuple[torch.Tensor, torch.Tensor], ...],
+        ]
+    ):
         """
         Args:
             idx     : (batch, seq_len)  integer token IDs
@@ -407,21 +455,90 @@ class GPT(nn.Module):
                     "label must differ from the ignore index -100"
                 )
 
+        if not isinstance(use_cache, bool):
+            raise TypeError("use_cache must be a boolean")
+        if targets is not None and (use_cache or past_key_values is not None):
+            raise ValueError("KV caching is available for inference without targets")
+        if past_key_values is not None and not use_cache:
+            raise ValueError("use_cache must be enabled when past_key_values are supplied")
+        if use_cache and self.training:
+            raise ValueError("KV caching requires the model to be in evaluation mode")
+
+        past_length = 0
+        if past_key_values is not None:
+            if not isinstance(past_key_values, (tuple, list)):
+                raise ValueError(
+                    "past_key_values must be a sequence with one entry per layer"
+                )
+            if len(past_key_values) != self.config.n_layer:
+                raise ValueError(
+                    "past_key_values must contain one key/value pair per transformer layer"
+                )
+            for layer_index, pair in enumerate(past_key_values):
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError(
+                        f"KV cache entry {layer_index} must contain key and value tensors"
+                    )
+                key, value = pair
+                if (
+                    not isinstance(key, torch.Tensor)
+                    or not isinstance(value, torch.Tensor)
+                    or key.ndim != 4
+                    or value.ndim != 4
+                    or key.shape != value.shape
+                ):
+                    raise ValueError(
+                        f"KV cache entry {layer_index} has invalid tensor shapes"
+                    )
+                expected_shape = (B, self.config.n_head)
+                if (
+                    tuple(key.shape[:2]) != expected_shape
+                    or key.shape[-1] != self.config.n_embd // self.config.n_head
+                    or key.device != idx.device
+                    or value.device != idx.device
+                ):
+                    raise ValueError(
+                        f"KV cache entry {layer_index} dimensions or device do not match the input"
+                    )
+                layer_past_length = key.shape[-2]
+                if layer_past_length < 1:
+                    raise ValueError("KV cache must contain at least one past token")
+                if layer_index == 0:
+                    past_length = layer_past_length
+                elif layer_past_length != past_length:
+                    raise ValueError("KV cache entries must have the same sequence length")
+
+        if past_length + T > self.config.block_size:
+            raise ValueError(
+                f"Cached sequence length {past_length + T} exceeds block_size "
+                f"{self.config.block_size}"
+            )
+
         device = idx.device
-
-        # ── Embeddings ────────────────────────────────────────────────
-        # Position indices: [0, 1, 2, ..., T-1]
-        pos = torch.arange(T, dtype=torch.long, device=device)  # (T,)
-
-        tok_emb = self.transformer["wte"](idx)   # (B, T, n_embd)
-        pos_emb = self.transformer["wpe"](pos)   # (T, n_embd) — broadcasts over B
+        pos = torch.arange(
+            past_length, past_length + T, dtype=torch.long, device=device
+        )
+        tok_emb = self.transformer["wte"](idx)
+        pos_emb = self.transformer["wpe"](pos)
         x = self.transformer["drop"](tok_emb + pos_emb)
 
-        # ── Transformer blocks ────────────────────────────────────────
-        for block in self.transformer["h"]:
-            x = block(x)
+        present_key_values = []
+        for layer_index, block in enumerate(self.transformer["h"]):
+            past_key_value = (
+                past_key_values[layer_index]
+                if past_key_values is not None
+                else None
+            )
+            if use_cache:
+                x, present_key_value = block(
+                    x,
+                    past_key_value,
+                    use_cache=True,
+                )
+                present_key_values.append(present_key_value)
+            else:
+                x = block(x)
 
-        # ── Final LayerNorm ───────────────────────────────────────────
         x = self.transformer["ln_f"](x)
 
         # ── LM head: project to vocabulary ───────────────────────────
@@ -438,7 +555,28 @@ class GPT(nn.Module):
             logits = self.lm_head(x[:, [-1], :])        # (B, 1, vocab_size)
             loss   = None
 
+        if use_cache:
+            return logits, loss, tuple(present_key_values)
         return logits, loss
+
+    @torch.no_grad()
+    def forward_cached(
+        self,
+        idx: torch.Tensor,
+        past_key_values: tuple[
+            tuple[torch.Tensor, torch.Tensor], ...
+        ] | None = None,
+    ) -> tuple[
+        torch.Tensor,
+        tuple[tuple[torch.Tensor, torch.Tensor], ...],
+    ]:
+        """Run inference on new tokens and return reusable per-layer K/V state."""
+        logits, _loss, cache = self(
+            idx,
+            past_key_values=past_key_values,
+            use_cache=True,
+        )
+        return logits, cache
 
     # ------------------------------------------------------------------
     # Text generation

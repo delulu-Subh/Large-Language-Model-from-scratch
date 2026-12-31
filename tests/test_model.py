@@ -187,3 +187,77 @@ def test_forward_supports_non_contiguous_input_and_target_tensors():
 
     assert logits.shape == (2, 8, 300)
     assert loss is not None and torch.isfinite(loss)
+
+def test_cached_forward_matches_full_sequence_logits():
+    torch.manual_seed(29)
+    model = tiny_model().eval()
+    tokens = torch.randint(0, model.config.vocab_size, (2, 11))
+    full_logits, _ = model(tokens, targets=tokens)
+
+    cached_logits, cache = model.forward_cached(tokens[:, :4])
+    assert torch.allclose(
+        cached_logits,
+        full_logits[:, 3:4, :],
+        atol=1e-6,
+        rtol=1e-5,
+    )
+    assert len(cache) == model.config.n_layer
+    assert all(
+        key.shape == value.shape == (2, 2, 4, 4)
+        for key, value in cache
+    )
+
+    for position in range(4, tokens.shape[1]):
+        cached_logits, cache = model.forward_cached(
+            tokens[:, position:position + 1],
+            cache,
+        )
+        assert torch.allclose(
+            cached_logits,
+            full_logits[:, position:position + 1, :],
+            atol=1e-6,
+            rtol=1e-5,
+        ), f"cached logits diverged at position {position}"
+        assert all(
+            key.shape[-2] == value.shape[-2] == position + 1
+            for key, value in cache
+        )
+
+
+@pytest.mark.parametrize(
+    ("cache_factory", "message"),
+    [
+        (lambda _model: (), "one key/value pair per transformer layer"),
+        (
+            lambda _model: ((torch.zeros(1, 2, 1, 4),),),
+            "must contain key and value tensors",
+        ),
+        (
+            lambda _model: (
+                (torch.zeros(1, 2, 1, 3), torch.zeros(1, 2, 1, 3)),
+            ),
+            "dimensions or device",
+        ),
+    ],
+)
+def test_cached_forward_rejects_malformed_key_value_state(cache_factory, message):
+    model = tiny_model().eval()
+    tokens = torch.tensor([[1]], dtype=torch.long)
+    malformed_cache = cache_factory(model)
+    with pytest.raises(ValueError, match=message):
+        model.forward_cached(tokens, malformed_cache)
+
+
+def test_cached_forward_rejects_context_overflow():
+    model = tiny_model().eval()
+    tokens = torch.randint(0, model.config.vocab_size, (1, model.config.block_size))
+    _logits, cache = model.forward_cached(tokens)
+    with pytest.raises(ValueError, match="exceeds block_size"):
+        model.forward_cached(torch.tensor([[1]]), cache)
+
+
+def test_cached_forward_requires_evaluation_mode():
+    model = tiny_model().train()
+    with pytest.raises(ValueError, match="evaluation mode"):
+        model.forward_cached(torch.tensor([[1]], dtype=torch.long))
+

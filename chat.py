@@ -163,10 +163,20 @@ def _iter_reply_chunks_impl(
     pending: list[int] = []
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-    for _ in range(generation_budget):
-        model_input = sequence[:, -block_size:]
-        logits, _ = model(model_input)
-        next_logits = logits[:, -1, :] / temperature
+    cached_forward = getattr(model, "forward_cached", None)
+    use_kv_cache = callable(cached_forward)
+    past_key_values = None
+    logits = None
+    if use_kv_cache:
+        logits, past_key_values = cached_forward(sequence)
+
+    for generation_index in range(generation_budget):
+        if use_kv_cache:
+            next_logits = logits[:, -1, :] / temperature
+        else:
+            model_input = sequence[:, -block_size:]
+            logits, _ = model(model_input)
+            next_logits = logits[:, -1, :] / temperature
 
         if greedy:
             # Explicit argmax guarantees deterministic decoding, including
@@ -195,6 +205,12 @@ def _iter_reply_chunks_impl(
         ):
             del pending[-len(stop_ids):]
             break
+
+        if use_kv_cache and generation_index + 1 < generation_budget:
+            logits, past_key_values = cached_forward(
+                next_token,
+                past_key_values,
+            )
 
         # Keep the longest suffix that could still become the stop marker.
         keep = 0
