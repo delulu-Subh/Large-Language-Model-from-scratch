@@ -65,7 +65,7 @@ def build_pretraining_text(
         role_token = ASSISTANT_TOKEN if assistant else USER_TOKEN
         terminator = END_TURN_TOKEN if assistant else END_MESSAGE_TOKEN
         body = escape_content_markers(str(row["text"]).strip())
-        parts.append(f"{role_token}\\n{body}{terminator}\\n\\n")
+        parts.append(f"{role_token}\n{body}{terminator}\n\n")
     return "".join(parts), len(selected)
 
 
@@ -79,7 +79,7 @@ def write_text_atomic(text: str, output_path: str | Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with temporary.open("w", encoding="utf-8", newline="\\n") as handle:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())

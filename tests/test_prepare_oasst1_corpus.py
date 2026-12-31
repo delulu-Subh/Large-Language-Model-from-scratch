@@ -45,8 +45,8 @@ def test_build_pretraining_text_filters_and_serializes_messages():
     corpus, count = build_pretraining_text(rows, max_messages=20)
     assert count == 2
     assert corpus == (
-        f"{USER_TOKEN}\\nA question?{END_MESSAGE_TOKEN}\\n\\n"
-        f"{ASSISTANT_TOKEN}\\nA useful answer.{END_TURN_TOKEN}\\n\\n"
+        f"{USER_TOKEN}\nA question?{END_MESSAGE_TOKEN}\n\n"
+        f"{ASSISTANT_TOKEN}\nA useful answer.{END_TURN_TOKEN}\n\n"
     )
 
 
@@ -83,13 +83,13 @@ def test_build_pretraining_text_rejects_duplicate_ids_and_small_input():
 
 def test_write_text_atomic_and_preserves_previous_file_on_failure(tmp_path):
     output = tmp_path / "input.txt"
-    path = write_text_atomic("known good corpus\\n", output)
+    path = write_text_atomic("known good corpus\n", output)
     assert path == output.resolve()
-    assert output.read_text(encoding="utf-8") == "known good corpus\\n"
+    assert output.read_text(encoding="utf-8") == "known good corpus\n"
     assert list(tmp_path.glob(".input.txt.*.tmp")) == []
     with pytest.raises(ValueError, match="non-empty"):
         write_text_atomic("   ", output)
-    assert output.read_text(encoding="utf-8") == "known good corpus\\n"
+    assert output.read_text(encoding="utf-8") == "known good corpus\n"
 
 
 def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, monkeypatch):
