@@ -141,12 +141,16 @@ def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, m
 
     fake_datasets.load_dataset = fake_load_dataset
     monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
-    output = tmp_path / "input.txt"
+    output = tmp_path / "input.jsonl"
     report = prepare_oasst1_corpus(output, max_messages=10)
     assert calls == [(DATASET_ID, "train", DATASET_REVISION)]
     assert report["license"] == DATASET_LICENSE == "Apache-2.0"
     assert report["revision"] == DATASET_REVISION
     assert report["messages"] == 2
+    assert report["documents"] == 1
+    record = json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+    assert record["id"].startswith("oasst1:")
+    assert "Question" in record["text"] or "Hello" in record["text"]
     assert report["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
 
 
