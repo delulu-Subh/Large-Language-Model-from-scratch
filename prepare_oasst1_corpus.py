@@ -122,7 +122,7 @@ def build_pretraining_documents(
             role_token = ASSISTANT_TOKEN if assistant else USER_TOKEN
             terminator = END_TURN_TOKEN if assistant else END_MESSAGE_TOKEN
             body = escape_content_markers(str(row["text"]).strip())
-            parts.append(f"{role_token}\\n{body}{terminator}\\n")
+            parts.append(f"{role_token}\n{body}{terminator}\n")
         documents.append({
             "id": f"oasst1:{group_id}",
             "text": "".join(parts),
@@ -146,7 +146,7 @@ def write_documents_jsonl_atomic(
     temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
     count = 0
     try:
-        with temporary.open("w", encoding="utf-8", newline="\\n") as handle:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
             seen_ids: set[str] = set()
             for document in documents:
                 document_id = document.get("id")
@@ -165,7 +165,7 @@ def write_documents_jsonl_atomic(
                     {"id": document_id, "text": text},
                     ensure_ascii=False,
                 ))
-                handle.write("\\n")
+                handle.write("\n")
                 count += 1
             if count == 0:
                 raise ValueError("pretraining corpus must contain at least one document")
