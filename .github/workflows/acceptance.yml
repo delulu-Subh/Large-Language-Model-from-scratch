@@ -1,0 +1,114 @@
+name: MiniGPT trained-checkpoint acceptance
+
+on:
+  push:
+    branches:
+      - feat/minigpt-chat-foundation
+    paths:
+      - ".github/workflows/acceptance.yml"
+      - "scripts/browser_acceptance.py"
+      - "Dockerfile"
+      - "api/**"
+      - "chat.py"
+      - "chat_format.py"
+      - "frontend/**"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: minigpt-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  trained-checkpoint-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v7
+
+      - name: Wait for the latest OASST1 SFT run and download its checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          deadline=$((SECONDS + 21000))
+          while (( SECONDS < deadline )); do
+            info=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-sft.yml/runs?branch=feat/minigpt-chat-foundation&per_page=10" \
+              --jq '[.workflow_runs[] | select(.head_branch == "feat/minigpt-chat-foundation")] | sort_by(.created_at) | last | [.id, .run_number, .status, (.conclusion // "")] | @tsv')
+            if [[ -z "$info" ]]; then
+              echo "No OASST1 SFT run was found."
+              exit 1
+            fi
+            read -r run_id run_number status conclusion <<< "$info"
+            echo "Latest SFT run: $run_id (run $run_number), status=$status, conclusion=$conclusion"
+            if [[ "$status" == "completed" ]]; then
+              if [[ "$conclusion" != "success" ]]; then
+                echo "Latest SFT run did not succeed."
+                exit 1
+              fi
+              gh run download "$run_id" \
+                --repo "$GITHUB_REPOSITORY" \
+                --name "minigpt-oasst1-sft-$run_number" \
+                --dir artifacts
+              test -s artifacts/minigpt-sft.pt
+              test -s artifacts/base-evaluation-report.json
+              test -s artifacts/sft-evaluation-report.json
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Timed out waiting for the OASST1 SFT workflow."
+          exit 1
+
+      - name: Set up Python and Chromium
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser acceptance dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "playwright>=1.50,<2"
+          python -m playwright install --with-deps chromium
+
+      - name: Build production container with the trained checkpoint
+        run: |
+          docker build --tag minigpt:acceptance .
+          docker volume create minigpt-acceptance-data
+          docker run --detach \
+            --name minigpt-acceptance \
+            --publish 127.0.0.1:8000:8000 \
+            --volume "$PWD/artifacts:/models:ro" \
+            --mount type=volume,source=minigpt-acceptance-data,target=/data \
+            --env MINIGPT_CHECKPOINT=/models/minigpt-sft.pt \
+            --env MINIGPT_TOKENIZER=/app/tokenizer.json \
+            --env MINIGPT_DB_PATH=/data/minigpt.sqlite3 \
+            --env MINIGPT_DEVICE=cpu \
+            minigpt:acceptance
+
+      - name: Exercise trained model through the browser and restart the container
+        run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --output artifacts/browser-acceptance.json
+
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: minigpt-browser-acceptance-${{ github.run_number }}
+          path: |
+            artifacts/browser-acceptance.json
+            artifacts/base-evaluation-report.json
+            artifacts/sft-evaluation-report.json
+            artifacts/metric-comparison.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Clean up container and volume
+        if: always()
+        run: |
+          docker rm --force minigpt-acceptance 2>/dev/null || true
+          docker volume rm minigpt-acceptance-data 2>/dev/null || true
