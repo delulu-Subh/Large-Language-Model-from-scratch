@@ -119,6 +119,8 @@ def run_acceptance(
     checks: list[str] = []
     browser_errors: list[str] = []
 
+    markdown_chunk_responses: list[tuple[str, int]] = []
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context()
@@ -136,11 +138,24 @@ def run_acceptance(
         )
         page = context.new_page()
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
+        page.on(
+            "response",
+            lambda response: markdown_chunk_responses.append(
+                (response.url, response.status)
+            )
+            if "/assets/MarkdownMessage-" in response.url
+            and response.url.endswith(".js")
+            else None,
+        )
         page.set_default_timeout(20_000)
         page.goto(base_url, wait_until="networkidle")
         page.get_by_role("textbox", name="Message MiniGPT").wait_for()
         page.get_by_text("Local model ready", exact=True).wait_for(timeout=60_000)
-        checks.append("browser loaded the production UI and reported a ready local model")
+        if markdown_chunk_responses:
+            raise AssertionError(
+                "The Markdown renderer chunk was fetched before any assistant response"
+            )
+        checks.append("browser loaded the production UI without eagerly loading Markdown")
 
         first_reply = submit_message(
             page,
@@ -148,7 +163,21 @@ def run_acceptance(
         )
         if not first_reply:
             raise AssertionError("The first streamed assistant response was empty")
+        page.wait_for_function(
+            """() => performance.getEntriesByType("resource").some(
+              entry => /\/assets\/MarkdownMessage-[^/]+\.js(?:\?|$)/.test(entry.name)
+            )""",
+            timeout=20_000,
+        )
+        if not any(status == 200 for _, status in markdown_chunk_responses):
+            raise AssertionError(
+                "The deferred Markdown renderer chunk did not load successfully: "
+                f"{markdown_chunk_responses!r}"
+            )
         page.get_by_role("button", name="Regenerate").wait_for()
+        checks.append(
+            "assistant Markdown rendering loaded on demand after the first response"
+        )
         checks.append("new conversation creation and SSE streamed send completed")
 
         page.get_by_role("button", name="Regenerate").click()
