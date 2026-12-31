@@ -59,6 +59,14 @@ pretraining and SFT checkpoints record the exact tokenizer-file SHA-256; the
 CLI, API, evaluator, and inspector verify it. Legacy checkpoints without a
 fingerprint remain loadable but are explicitly reported as unverified.
 
+The bundled `checkpoint_50mb.pt` currently contains **1,065,728 parameters**
+and has a **128-token context window**. This differs from the context length
+used by a new pretraining configuration. Inspect the selected checkpoint
+before choosing SFT, evaluation, or inference settings. The bundled checkpoint
+is a base next-token model until an assistant-only SFT checkpoint is produced;
+a successful training run does not by itself establish useful assistant
+quality.
+
 ## Inspect the model and hardware
 
 Run this before changing model size or training settings:
