@@ -357,6 +357,77 @@ def test_sft_resume_matches_uninterrupted_training(
         resumed_checkpoint["rng_state"]["torch_cpu"],
     )
 
+    # A new run must delete a stale recovery file before doing any training.
+    from sft import _sft_resume_checkpoint_path
+
+    stale_output = tmp_path / "stale.pt"
+    stale_sidecar = _sft_resume_checkpoint_path(stale_output)
+    stale_sidecar.write_bytes(b"stale recovery state")
+    monkeypatch.setattr(
+        sft_module,
+        "_sample_batch",
+        lambda *unused: (_ for _ in ()).throw(RuntimeError("stop before first batch")),
+    )
+    set_validation_losses([])
+    with pytest.raises(RuntimeError, match="stop before first batch"):
+        train(make_args(stale_output, steps=1))
+    assert not stale_sidecar.exists()
+
+    # Simulate a crash after the latest-state sidecar is saved but before the
+    # first best-checkpoint artifact can be written.
+    crash_output = tmp_path / "sidecar-only.pt"
+    recovery_path = _sft_resume_checkpoint_path(crash_output)
+    import checkpoint_utils
+
+    original_save = checkpoint_utils.save_checkpoint_atomic
+
+    def fail_first_best_write(payload, destination):
+        if str(destination) == str(crash_output):
+            raise OSError("simulated interruption before best checkpoint write")
+        return original_save(payload, destination)
+
+    monkeypatch.setattr(
+        checkpoint_utils, "save_checkpoint_atomic", fail_first_best_write
+    )
+    monkeypatch.setattr(sft_module, "_sample_batch", _sample_batch)
+    set_validation_losses([4.0])
+    with pytest.raises(OSError, match="simulated interruption"):
+        train(make_args(crash_output, steps=1))
+    assert not crash_output.exists()
+    assert recovery_path.is_file()
+
+    # --resume must accept the sidecar alone and promote it to --output before
+    # taking another optimizer step.
+    resume_args = make_args(crash_output, steps=2, resume=True)
+    from sft import validate_training_args
+    validate_training_args(resume_args)
+
+    original_sample_batch = sft_module._sample_batch
+    promotion_observed = []
+
+    def check_promotion_before_training(*args):
+        assert crash_output.is_file()
+        recovered = torch.load(
+            crash_output, map_location="cpu", weights_only=True
+        )
+        assert recovered["step"] == 1
+        assert recovered["val_loss"] == 4.0
+        promotion_observed.append(True)
+        return original_sample_batch(*args)
+
+    monkeypatch.setattr(
+        checkpoint_utils, "save_checkpoint_atomic", original_save
+    )
+    monkeypatch.setattr(
+        sft_module, "_sample_batch", check_promotion_before_training
+    )
+    set_validation_losses([2.0])
+    train(resume_args)
+    assert promotion_observed == [True]
+    assert torch.load(
+        crash_output, map_location="cpu", weights_only=True
+    )["step"] == 2
+
 
 def test_sft_gradient_clipping_rejects_non_finite_gradients():
     model = torch.nn.Linear(2, 2)

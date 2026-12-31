@@ -384,9 +384,10 @@ def validate_training_args(args: argparse.Namespace) -> None:
             raise ValueError(
                 f"SFT recovery checkpoint path must be different from the {input_name} path"
             )
-    if args.resume and not output_path.is_file():
+    if args.resume and not output_path.is_file() and not resume_path.is_file():
         raise FileNotFoundError(
-            f"SFT resume checkpoint not found: {output_path}"
+            "SFT resume checkpoint and recovery sidecar were not found: "
+            f"{output_path} and {resume_path}"
         )
 
 
@@ -448,6 +449,10 @@ def train(args: argparse.Namespace) -> None:
     output = Path(args.output).expanduser().resolve()
     resume_output = _sft_resume_checkpoint_path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    if not args.resume:
+        # A new run must never inherit a recovery point from an older run.
+        resume_output.unlink(missing_ok=True)
+
     training_config = {
         "steps": args.steps,
         "batch_size": args.batch_size,
@@ -524,15 +529,36 @@ def train(args: argparse.Namespace) -> None:
             raise ValueError(
                 f"SFT --steps ({args.steps}) must exceed the saved step ({start_step})"
             )
+        checkpoint_val_loss = resume_checkpoint.get("val_loss")
         best_val_loss = resume_checkpoint.get(
-            "best_val_loss", resume_checkpoint.get("val_loss")
+            "best_val_loss", checkpoint_val_loss
         )
-        if (
-            isinstance(best_val_loss, bool)
-            or not isinstance(best_val_loss, (int, float))
-            or not math.isfinite(float(best_val_loss))
+        for loss_name, loss_value in (
+            ("validation loss", checkpoint_val_loss),
+            ("best validation loss", best_val_loss),
         ):
-            raise ValueError("SFT resume checkpoint validation loss must be finite")
+            if (
+                isinstance(loss_value, bool)
+                or not isinstance(loss_value, (int, float))
+                or not math.isfinite(float(loss_value))
+            ):
+                raise ValueError(
+                    f"SFT resume checkpoint {loss_name} must be finite"
+                )
+        if float(checkpoint_val_loss) < float(best_val_loss):
+            raise ValueError(
+                "SFT resume checkpoint best validation loss cannot exceed "
+                "the current validation loss"
+            )
+        if (
+            resume_source == resume_output
+            and not output.is_file()
+            and float(checkpoint_val_loss) != float(best_val_loss)
+        ):
+            raise ValueError(
+                "SFT recovery sidecar is not the best checkpoint, but the "
+                "requested output checkpoint is missing"
+            )
 
         optimizer_state = resume_checkpoint.get("optimizer")
         if not isinstance(optimizer_state, Mapping):
@@ -550,8 +576,22 @@ def train(args: argparse.Namespace) -> None:
         validate_optimizer_state(optimizer, optimizer_state)
         optimizer.load_state_dict(optimizer_state)
         restore_sft_rng_state(rng_state, device)
+
+        # The sidecar is written before the best-model artifact. If a process
+        # stopped between those writes, complete the interrupted promotion
+        # before training can overwrite the recovery point.
+        if (
+            resume_source == resume_output
+            and float(checkpoint_val_loss) == float(best_val_loss)
+        ):
+            recovered_payload = dict(resume_checkpoint)
+            recovered_payload["model"] = model.state_dict()
+            save_checkpoint_atomic(recovered_payload, output)
+
         # Optimizer tensors have now been transferred to the model device.
         # Do not retain another CPU copy of the serialized training state.
+        if "recovered_payload" in locals():
+            del recovered_payload
         del resume_checkpoint, optimizer_state, rng_state
         print(f"Resuming assistant-only SFT from step {start_step}")
     else:
@@ -658,7 +698,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default=None)
     parser.add_argument(
         "--resume", action="store_true",
-        help="Resume the best SFT checkpoint at --output",
+        help="Resume the latest recoverable SFT state for --output",
     )
     return parser
 
