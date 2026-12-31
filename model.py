@@ -591,27 +591,10 @@ class GPT(nn.Module):
         top_k: int | None = None,
     ) -> torch.Tensor:
         """
-        Auto-regressively generate new tokens given a prompt.
-
-        Args:
-            idx            : (1, T)  prompt token IDs
-            max_new_tokens : how many tokens to generate
-            temperature    : zero selects deterministic greedy argmax; positive
-                             values scale the sampling distribution.
-            top_k          : positive values keep the top-k tokens; zero/None
-                             disables top-k filtering.
-
-        Returns:
-            idx : (1, T + max_new_tokens)  prompt + generated tokens
-
-        How it works:
-            For each new token:
-              1. Feed the current sequence through the model → logits
-              2. Look at only the last token's logits (next-token prediction)
-              3. Use argmax at temperature zero, otherwise scale logits.
-              4. (Optional) keep only top-k logits.
-              5. Sample from the filtered distribution.
-              6. Append the token and repeat.
+        Auto-regressively generate new tokens using cached inference when the
+        model is in evaluation mode. The cache is rebuilt when the sliding
+        context window reaches block_size so learned absolute positions retain
+        the same semantics as full-prefix generation.
         """
         if max_new_tokens < 0:
             raise ValueError("max_new_tokens must be non-negative")
@@ -619,25 +602,30 @@ class GPT(nn.Module):
             raise ValueError("temperature must be finite and non-negative")
         if top_k is not None and top_k < 0:
             raise ValueError("top_k must be zero (disabled) or positive")
+        if max_new_tokens == 0:
+            return idx
 
-        for _ in range(max_new_tokens):
+        use_cache = not self.training
+        cached_logits = None
+        past_key_values = None
+        cached_context_length = 0
+        if use_cache:
+            initial_context = idx[:, -self.config.block_size:]
+            cached_logits, past_key_values = self.forward_cached(initial_context)
+            cached_context_length = initial_context.size(1)
 
-            # Truncate to block_size if the sequence grew too long
-            idx_cond = idx if idx.size(1) <= self.config.block_size \
-                       else idx[:, -self.config.block_size:]
-
-            # Forward pass — no targets → no loss
-            logits, _ = self(idx_cond)          # logits: (1, 1, vocab_size)
-            logits = logits[:, -1, :]           # just the last position: (1, vocab_size)
+        for generation_index in range(max_new_tokens):
+            if use_cache:
+                logits = cached_logits[:, -1, :]
+            else:
+                idx_cond = idx[:, -self.config.block_size:]
+                logits, _ = self(idx_cond)
+                logits = logits[:, -1, :]
 
             if temperature == 0:
-                # Temperature zero is deterministic greedy decoding.
                 next_token = torch.argmax(logits, dim=-1, keepdim=True)
             else:
-                # Temperature scaling sharpens or flattens the distribution.
                 logits = logits / temperature
-
-                # Top-k filtering: zero out everything outside the top-k.
                 if top_k:
                     top_values, _ = torch.topk(
                         logits, min(top_k, logits.size(-1))
@@ -646,11 +634,28 @@ class GPT(nn.Module):
 
                 probabilities = F.softmax(logits, dim=-1)
                 next_token = torch.multinomial(
-                    probabilities, num_samples=1
+                    probabilities,
+                    num_samples=1,
                 )
 
-            # Append to the running sequence
-            idx = torch.cat([idx, next_token], dim=1)
+            idx = torch.cat((idx, next_token), dim=1)
+
+            if use_cache and generation_index + 1 < max_new_tokens:
+                if cached_context_length < self.config.block_size:
+                    cached_logits, past_key_values = self.forward_cached(
+                        next_token,
+                        past_key_values,
+                    )
+                    cached_context_length += 1
+                else:
+                    # The original uncached path slides to the latest
+                    # block_size tokens and resets their absolute positions.
+                    # Rebuild rather than extending an over-length cache.
+                    sliding_context = idx[:, -self.config.block_size:]
+                    cached_logits, past_key_values = self.forward_cached(
+                        sliding_context
+                    )
+                    cached_context_length = sliding_context.size(1)
 
         return idx
 

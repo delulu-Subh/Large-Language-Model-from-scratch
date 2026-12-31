@@ -261,3 +261,83 @@ def test_cached_forward_requires_evaluation_mode():
     with pytest.raises(ValueError, match="evaluation mode"):
         model.forward_cached(torch.tensor([[1]], dtype=torch.long))
 
+def test_gpt_generate_uses_cached_prefill_and_single_token_decode(monkeypatch):
+    model = tiny_model().eval()
+    prompt = torch.tensor([[1, 2, 3]])
+    original_forward_cached = model.forward_cached
+    cached_input_lengths = []
+
+    def track_cache(input_ids, past_key_values=None):
+        cached_input_lengths.append(input_ids.shape[1])
+        return original_forward_cached(input_ids, past_key_values)
+
+    monkeypatch.setattr(model, "forward_cached", track_cache)
+    generated = model.generate(
+        prompt,
+        max_new_tokens=4,
+        temperature=0,
+        top_k=0,
+    )
+
+    assert generated.shape == (1, 7)
+    assert cached_input_lengths == [3, 1, 1, 1]
+
+
+def test_gpt_generate_rebuilds_cache_when_context_window_slides(monkeypatch):
+    model = tiny_model().eval()
+    prompt = torch.randint(
+        0,
+        model.config.vocab_size,
+        (1, model.config.block_size - 1),
+    )
+    original_forward_cached = model.forward_cached
+    cached_input_lengths = []
+
+    def track_cache(input_ids, past_key_values=None):
+        cached_input_lengths.append(input_ids.shape[1])
+        return original_forward_cached(input_ids, past_key_values)
+
+    monkeypatch.setattr(model, "forward_cached", track_cache)
+    generated = model.generate(
+        prompt,
+        max_new_tokens=3,
+        temperature=0,
+        top_k=0,
+    )
+
+    assert generated.shape[1] == prompt.shape[1] + 3
+    assert cached_input_lengths == [
+        model.config.block_size - 1,
+        1,
+        model.config.block_size,
+    ]
+
+
+def test_gpt_generate_uses_full_forward_while_training(monkeypatch):
+    model = tiny_model().train()
+    calls = []
+    original_forward = model.forward
+
+    def track_forward(input_ids, targets=None, **kwargs):
+        calls.append(input_ids.shape[1])
+        return original_forward(input_ids, targets, **kwargs)
+
+    monkeypatch.setattr(model, "forward", track_forward)
+    monkeypatch.setattr(
+        model,
+        "forward_cached",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("training mode must not use the inference cache")
+        ),
+    )
+    prompt = torch.tensor([[1, 2, 3]])
+    generated = model.generate(
+        prompt,
+        max_new_tokens=3,
+        temperature=0,
+        top_k=0,
+    )
+
+    assert generated.shape == (1, 6)
+    assert calls == [3, 4, 5]
+
