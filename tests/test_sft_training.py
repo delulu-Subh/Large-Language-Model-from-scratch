@@ -213,6 +213,137 @@ def test_sft_resume_rejects_changed_dataset_before_training(
         train(args)
 
 
+def test_sft_resume_matches_uninterrupted_training(
+    tmp_path, monkeypatch, preserve_global_rng_state
+):
+    import sft as sft_module
+
+    corpus = (
+        "Python lists store ordered values. "
+        "Dictionaries map keys to values. "
+        "Tuples are immutable sequences. "
+        "MiniGPT assistant fine-tuning resume test. "
+    ) * 40
+    tokenizer = BPETokenizer()
+    tokenizer.train(corpus, vocab_size=300)
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(tokenizer_path))
+
+    config = GPTConfig(
+        vocab_size=len(tokenizer),
+        block_size=128,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.1,
+    )
+    torch.manual_seed(11)
+    base_model = GPT(config)
+    checkpoint_path = tmp_path / "base.pt"
+    torch.save({
+        "step": 0,
+        "val_loss": 5.0,
+        "model": base_model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+    }, checkpoint_path)
+
+    records = [
+        {
+            "messages": [
+                {"role": "system", "content": "Be concise and accurate."},
+                {"role": "user", "content": f"Question {index}?"},
+                {"role": "assistant", "content": f"Answer {index}."},
+            ]
+        }
+        for index in range(4)
+    ]
+    dataset_path = tmp_path / "train.jsonl"
+    dataset_path.write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    def make_args(output_path, steps, resume=False):
+        args = build_parser().parse_args([])
+        args.checkpoint = str(checkpoint_path)
+        args.tokenizer = str(tokenizer_path)
+        args.dataset = str(dataset_path)
+        args.output = str(output_path)
+        args.steps = steps
+        args.batch_size = 2
+        args.learning_rate = 1e-3
+        args.weight_decay = 0.01
+        args.eval_interval = 1
+        args.eval_batches = 5
+        args.log_interval = 1
+        args.val_split = 0.25
+        args.seed = 7
+        args.device = "cpu"
+        args.resume = resume
+        return args
+
+    def set_validation_losses(values):
+        losses = iter(values)
+        monkeypatch.setattr(
+            sft_module,
+            "evaluate",
+            lambda *unused: next(losses),
+        )
+
+    full_output = tmp_path / "full.pt"
+    set_validation_losses([4.0, 3.0, 2.0, 1.0])
+    train(make_args(full_output, steps=4))
+
+    resumed_output = tmp_path / "resumed.pt"
+    set_validation_losses([4.0, 3.0])
+    train(make_args(resumed_output, steps=2))
+
+    set_validation_losses([2.0, 1.0])
+    train(make_args(resumed_output, steps=4, resume=True))
+
+    full_checkpoint = torch.load(
+        full_output, map_location="cpu", weights_only=True
+    )
+    resumed_checkpoint = torch.load(
+        resumed_output, map_location="cpu", weights_only=True
+    )
+    assert full_checkpoint["step"] == resumed_checkpoint["step"] == 4
+    assert full_checkpoint["val_loss"] == resumed_checkpoint["val_loss"] == 1.0
+
+    full_model = full_checkpoint["model"]
+    resumed_model = resumed_checkpoint["model"]
+    assert full_model.keys() == resumed_model.keys()
+    for name in full_model:
+        assert torch.equal(full_model[name], resumed_model[name]), name
+
+    full_optimizer = full_checkpoint["optimizer"]
+    resumed_optimizer = resumed_checkpoint["optimizer"]
+    assert full_optimizer["param_groups"] == resumed_optimizer["param_groups"]
+    assert full_optimizer["state"].keys() == resumed_optimizer["state"].keys()
+    for parameter_id, full_state in full_optimizer["state"].items():
+        resumed_state = resumed_optimizer["state"][parameter_id]
+        assert full_state.keys() == resumed_state.keys()
+        for name, value in full_state.items():
+            other = resumed_state[name]
+            if isinstance(value, torch.Tensor):
+                assert torch.equal(value, other), (parameter_id, name)
+            else:
+                assert value == other, (parameter_id, name)
+
+    assert torch.equal(
+        full_checkpoint["rng_state"]["torch_cpu"],
+        resumed_checkpoint["rng_state"]["torch_cpu"],
+    )
+
+
 def test_sft_gradient_clipping_rejects_non_finite_gradients():
     model = torch.nn.Linear(2, 2)
     model.weight.grad = torch.full_like(model.weight, float("inf"))

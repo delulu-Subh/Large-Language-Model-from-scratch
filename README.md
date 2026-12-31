@@ -124,7 +124,15 @@ Run a short smoke test first, then scale training:
     python sft.py --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json --dataset data/sft/train.jsonl --output artifacts/minigpt-sft.pt --steps 1000
 
 The SFT pipeline masks system and user tokens from the loss. The model is
-trained on assistant content and the assistant end-of-turn marker.
+trained on assistant content and the assistant end-of-turn marker. Training
+checkpoints include optimizer and RNG state. To resume an interrupted run,
+reuse the same base checkpoint, tokenizer, dataset and fixed training settings,
+add `--resume`, and increase the total step count:
+
+    python sft.py --resume --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json --dataset data/sft/train.jsonl --output artifacts/minigpt-sft.pt --steps 5000
+
+The resume path verifies artifact fingerprints and restores the saved optimizer
+and random-number-generator state before continuing.
 
 ## Evaluate instruction following
 
