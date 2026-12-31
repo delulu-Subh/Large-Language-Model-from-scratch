@@ -49,6 +49,9 @@ def test_runtime_loads_project_checkpoint_and_streams_local_tokens(tmp_path, pre
         device="cpu",
     )
     info = runtime.model_info()
+    assert "model" not in runtime.checkpoint
+    assert "optimizer" not in runtime.checkpoint
+    assert "rng_state" not in runtime.checkpoint
     assert info["name"] == "MiniGPT"
     assert info["status"] == "ready"
     assert info["external_llm"] is False

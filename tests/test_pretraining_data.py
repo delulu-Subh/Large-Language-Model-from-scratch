@@ -256,7 +256,9 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
 
         assert checkpoint_path.is_file()
         assert strict_gradient_checks and all(strict_gradient_checks)
-        model, metadata = load_model_checkpoint(checkpoint_path, "cpu")
+        model, metadata = load_model_checkpoint(
+            checkpoint_path, "cpu", include_training_state=True
+        )
         tokenizer = BPETokenizer.load(str(tokenizer_path))
         assert model.config.block_size == 16
         assert model.config.n_layer == 1
