@@ -22,7 +22,7 @@ from prepare_oasst1 import (
     DATASET_ID,
     DATASET_LICENSE,
     DATASET_REVISION,
-    build_sft_examples,
+    build_best_ranked_conversations,
 )
 
 DEFAULT_OUTPUT = "data/pretraining/input.jsonl"
@@ -34,45 +34,13 @@ def build_pretraining_text(
     max_messages: int = 50_000,
     language: str = "en",
 ) -> tuple[str, int]:
-    """Serialize eligible OASST1 messages using the chat role markers."""
-    if type(max_messages) is not int or max_messages < 2:
-        raise ValueError("max_messages must be an integer of at least 2")
-    if not isinstance(language, str) or not language.strip():
-        raise ValueError("language must be a non-empty string")
-
-    eligible: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for row in rows:
-        if not isinstance(row, Mapping):
-            raise ValueError("Every OASST1 row must be a mapping")
-        message_id = row.get("message_id")
-        if not isinstance(message_id, str) or not message_id:
-            continue
-        if message_id in seen_ids:
-            raise ValueError(f"Duplicate OASST message_id: {message_id}")
-        seen_ids.add(message_id)
-        if _is_usable_message(row, language=language):
-            eligible.append(dict(row))
-
-    eligible.sort(
-        key=lambda row: (
-            str(row.get("message_tree_id") or ""),
-            str(row.get("created_date") or ""),
-            str(row.get("message_id") or ""),
-        )
+    """Return the coherent OASST pretraining documents as one compatibility string."""
+    documents, message_count = build_pretraining_documents(
+        rows,
+        max_messages=max_messages,
+        language=language,
     )
-    selected = eligible[:max_messages]
-    if len(selected) < 2:
-        raise ValueError("Fewer than two eligible reviewed OASST1 messages remained")
-
-    parts: list[str] = []
-    for row in selected:
-        assistant = row["role"] == "assistant"
-        role_token = ASSISTANT_TOKEN if assistant else USER_TOKEN
-        terminator = END_TURN_TOKEN if assistant else END_MESSAGE_TOKEN
-        body = escape_content_markers(str(row["text"]).strip())
-        parts.append(f"{role_token}\n{body}{terminator}\n")
-    return "".join(parts), len(selected)
+    return "".join(document["text"] for document in documents), message_count
 
 
 def build_pretraining_documents(
@@ -96,10 +64,8 @@ def build_pretraining_documents(
     # tree, with the same conservative review filters and role validation used
     # by SFT. Ask for all candidate trees; the message limit is applied below
     # without ever cutting an individual path in half.
-    conversations = build_sft_examples(
+    conversations = build_best_ranked_conversations(
         rows,
-        max_conversations=1_000_000,
-        seed=0,
         language=language,
         split="train",
     )
