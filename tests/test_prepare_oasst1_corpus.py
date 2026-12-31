@@ -45,8 +45,8 @@ def test_build_pretraining_text_filters_and_serializes_messages():
     corpus, count = build_pretraining_text(rows, max_messages=20)
     assert count == 2
     assert corpus == (
-        f"{USER_TOKEN}\nA question?{END_MESSAGE_TOKEN}\n\n"
-        f"{ASSISTANT_TOKEN}\nA useful answer.{END_TURN_TOKEN}\n\n"
+        f"{USER_TOKEN}\nA question?{END_MESSAGE_TOKEN}\n"
+        f"{ASSISTANT_TOKEN}\nA useful answer.{END_TURN_TOKEN}\n"
     )
 
 

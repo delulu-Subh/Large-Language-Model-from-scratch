@@ -35,6 +35,7 @@ on:
       - ".github/workflows/train-sft.yml"
       - "evaluate_assistant.py"
       - "prepare_oasst1.py"
+      - "prepare_oasst1_corpus.py"
       - "sft.py"
       - "chat.py"
       - "chat_format.py"
