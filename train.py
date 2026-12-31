@@ -11,6 +11,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 import numpy as np
 import torch
@@ -817,6 +818,14 @@ def restore_rng_state(state: dict | None) -> bool:
     return True
 
 
+def _best_checkpoint_path() -> Path:
+    """Return the inference/SFT checkpoint path paired with the resume file."""
+    checkpoint = Path(CHECKPOINT_PATH).expanduser()
+    suffix = checkpoint.suffix or ".pt"
+    stem = checkpoint.stem if checkpoint.suffix else checkpoint.name
+    return checkpoint.with_name(f"{stem}.best{suffix}")
+
+
 def save_checkpoint(
     model: GPT,
     optimizer: torch.optim.Optimizer,
@@ -863,6 +872,31 @@ def save_checkpoint(
         "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
         "rng_state": rng_state if rng_state is not None else capture_rng_state(),
     }, CHECKPOINT_PATH)
+
+    # Keep the resumable checkpoint pointed at the latest training state, but
+    # preserve a separate inference checkpoint whenever validation improves.
+    # Periodic recovery saves and the final save must not overwrite the best
+    # weights with a later, worse model state.
+    if float(val_loss) <= float(recorded_best_val_loss):
+        best_path = _best_checkpoint_path()
+        save_checkpoint_atomic({
+            "step": step,
+            "val_loss": float(val_loss),
+            "best_val_loss": float(recorded_best_val_loss),
+            "model": model.state_dict(),
+            "config": asdict(model.config),
+            "tokenizer": os.path.abspath(TOKENIZER_FILE),
+            "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
+            "training": {
+                "method": "causal_lm_pretraining",
+                "training_config": ACTIVE_CONFIG,
+            },
+            "checkpoint_kind": "best_validation",
+        }, best_path)
+        print(
+            f"  [best inference checkpoint saved -> {best_path} "
+            f"step={step} val_loss={float(val_loss):.4f}]"
+        )
 
     print(
         f"  [checkpoint saved -> {CHECKPOINT_PATH} "
