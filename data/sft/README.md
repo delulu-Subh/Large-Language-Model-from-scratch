@@ -13,6 +13,16 @@ verify.
 
 The trainer splits at the conversation level and masks system/user tokens from
 the loss. It learns from assistant content and the assistant end-of-turn marker.
+
+SFT writes the best validation checkpoint atomically, including optimizer and
+random-number-generator state. To continue an interrupted run, reuse the same
+base checkpoint, tokenizer, dataset, and training settings, add `--resume`,
+and set `--steps` to a larger total step count. For example:
+
+    python sft.py --resume --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json --dataset data/sft/train.jsonl --output artifacts/minigpt-sft.pt --steps 5000
+
+Resume validates the base checkpoint, tokenizer, dataset fingerprint, and
+training configuration before restoring the saved optimizer and RNG state.
 A tiny sample file is intentionally not bundled: a few demonstrations do not
 produce a capable general assistant. Track data provenance, license, filtering,
 train/validation counts, and evaluation results for every real dataset.

@@ -14,6 +14,8 @@ import argparse
 import json
 import math
 import random
+import warnings
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -198,6 +200,124 @@ def evaluate(
         raise RuntimeError("Validation dataset contains no supervised assistant tokens")
     return weighted_loss / supervised_tokens
 
+def _sft_mps_rng_backend():
+    """Return the MPS RNG API only when it is available and complete."""
+    settings = getattr(torch.backends, "mps", None)
+    backend = getattr(torch, "mps", None)
+    if (
+        settings is None
+        or not callable(getattr(settings, "is_available", None))
+        or not settings.is_available()
+        or not callable(getattr(backend, "get_rng_state", None))
+        or not callable(getattr(backend, "set_rng_state", None))
+    ):
+        return None
+    return backend
+
+
+def capture_sft_rng_state() -> dict[str, Any]:
+    """Capture the generator states used by SFT sampling and dropout."""
+    mps_backend = _sft_mps_rng_backend()
+    return {
+        "torch_cpu": torch.get_rng_state(),
+        "torch_cuda": (
+            torch.cuda.get_rng_state_all()
+            if torch.cuda.is_available()
+            else []
+        ),
+        "torch_mps": (
+            mps_backend.get_rng_state()
+            if mps_backend is not None
+            else None
+        ),
+    }
+
+
+def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
+    """Validate and restore SFT RNG state, warning on unavailable accelerators."""
+    if not isinstance(state, Mapping):
+        raise ValueError("SFT checkpoint RNG state must be a mapping")
+
+    cpu_state = state.get("torch_cpu")
+    if (
+        not isinstance(cpu_state, torch.Tensor)
+        or cpu_state.dtype != torch.uint8
+        or cpu_state.ndim != 1
+    ):
+        raise ValueError("SFT checkpoint CPU RNG state is invalid")
+    try:
+        torch.Generator(device="cpu").set_state(cpu_state.detach().cpu())
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError("SFT checkpoint CPU RNG state is invalid") from exc
+
+    cuda_states = state.get("torch_cuda", [])
+    if not isinstance(cuda_states, list) or any(
+        not isinstance(item, torch.Tensor)
+        or item.dtype != torch.uint8
+        or item.ndim != 1
+        for item in cuda_states
+    ):
+        raise ValueError("SFT checkpoint CUDA RNG state is invalid")
+
+    restore_cuda = (
+        bool(cuda_states)
+        and torch.cuda.is_available()
+        and len(cuda_states) == torch.cuda.device_count()
+    )
+    if restore_cuda:
+        try:
+            for index, item in enumerate(cuda_states):
+                torch.Generator(device=f"cuda:{index}").set_state(
+                    item.detach().cpu()
+                )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise ValueError("SFT checkpoint CUDA RNG state is invalid") from exc
+
+    mps_state = state.get("torch_mps")
+    if mps_state is not None and (
+        not isinstance(mps_state, torch.Tensor)
+        or mps_state.dtype != torch.uint8
+        or mps_state.ndim != 1
+    ):
+        raise ValueError("SFT checkpoint MPS RNG state is invalid")
+
+    mps_backend = _sft_mps_rng_backend()
+    if mps_state is not None and mps_backend is not None:
+        original_mps_state = mps_backend.get_rng_state()
+        try:
+            mps_backend.set_rng_state(mps_state.detach().cpu())
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise ValueError("SFT checkpoint MPS RNG state is invalid") from exc
+        finally:
+            mps_backend.set_rng_state(original_mps_state)
+
+    # All available state has been checked before mutating process generators.
+    torch.set_rng_state(cpu_state.detach().cpu())
+    if cuda_states:
+        if restore_cuda:
+            torch.cuda.set_rng_state_all(
+                [item.detach().cpu() for item in cuda_states]
+            )
+        else:
+            warnings.warn(
+                "Saved CUDA RNG state could not be restored because the current "
+                "CUDA device count differs or CUDA is unavailable; resumed SFT "
+                "will not be bit-for-bit reproducible.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+    if mps_state is not None:
+        if mps_backend is None:
+            warnings.warn(
+                "Saved MPS RNG state could not be restored because MPS is unavailable; "
+                "resumed SFT will not be bit-for-bit reproducible.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        else:
+            mps_backend.set_rng_state(mps_state.detach().cpu())
+
+
 def validate_training_args(args: argparse.Namespace) -> None:
     """Validate SFT settings before loading a checkpoint or allocating a model."""
     positive_ints = {
@@ -244,6 +364,10 @@ def validate_training_args(args: argparse.Namespace) -> None:
             raise ValueError(
                 f"output path must be different from the {input_name} path"
             )
+    if args.resume and not output_path.is_file():
+        raise FileNotFoundError(
+            f"SFT resume checkpoint not found: {output_path}"
+        )
 
 
 def train(args: argparse.Namespace) -> None:
@@ -271,37 +395,138 @@ def train(args: argparse.Namespace) -> None:
             else "cpu"
         )
     )
-    model, base_checkpoint = load_model_checkpoint(args.checkpoint, device)
+    base_model, base_checkpoint = load_model_checkpoint(args.checkpoint, device)
     tokenizer = BPETokenizer.load(args.tokenizer)
     base_tokenizer_verified = validate_tokenizer_checkpoint(
         args.tokenizer, base_checkpoint
     )
 
-    if len(tokenizer) != model.config.vocab_size:
+    if len(tokenizer) != base_model.config.vocab_size:
         raise ValueError(
             f"Tokenizer vocabulary ({len(tokenizer)}) does not match checkpoint "
-            f"vocabulary ({model.config.vocab_size}). Use the tokenizer paired "
+            f"vocabulary ({base_model.config.vocab_size}). Use the tokenizer paired "
             "with this checkpoint."
         )
 
     examples = read_jsonl(args.dataset)
     dataset_sha256 = sha256_file(args.dataset)
+    tokenizer_sha256 = sha256_file(args.tokenizer)
+    base_checkpoint_sha256 = sha256_file(args.checkpoint)
     train_examples, val_examples = split_examples(
         examples, args.val_split, args.seed
     )
     train_data = AssistantOnlySFTDataset(
-        train_examples, tokenizer, model.config.block_size
+        train_examples, tokenizer, base_model.config.block_size
     )
     val_data = AssistantOnlySFTDataset(
-        val_examples, tokenizer, model.config.block_size
+        val_examples, tokenizer, base_model.config.block_size
     )
 
-    optimizer = model.configure_optimizer(
-        learning_rate=args.learning_rate,
-        weight_decay=args.weight_decay,
-    )
-    output = Path(args.output)
+    output = Path(args.output).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
+    training_config = {
+        "steps": args.steps,
+        "batch_size": args.batch_size,
+        "learning_rate": args.learning_rate,
+        "weight_decay": args.weight_decay,
+        "grad_clip": args.grad_clip,
+        "eval_interval": args.eval_interval,
+        "eval_batches": args.eval_batches,
+        "log_interval": args.log_interval,
+        "val_split": args.val_split,
+        "seed": args.seed,
+    }
+    start_step = 0
+    best_val_loss = float("inf")
+
+    if args.resume:
+        model, resume_checkpoint = load_model_checkpoint(output, device)
+        saved_training = resume_checkpoint.get("training")
+        if not isinstance(saved_training, Mapping) or (
+            saved_training.get("method") != "assistant_only_sft"
+        ):
+            raise ValueError(
+                "Resume file is not an assistant-only SFT checkpoint"
+            )
+        if asdict(model.config) != asdict(base_model.config):
+            raise ValueError(
+                "SFT resume checkpoint architecture does not match the base checkpoint"
+            )
+        if saved_training.get("base_checkpoint_sha256") != base_checkpoint_sha256:
+            raise ValueError(
+                "SFT resume base checkpoint fingerprint does not match the supplied checkpoint"
+            )
+        if saved_training.get("dataset_sha256") != dataset_sha256:
+            raise ValueError(
+                "SFT resume dataset fingerprint does not match the supplied dataset"
+            )
+        if not validate_tokenizer_checkpoint(args.tokenizer, resume_checkpoint):
+            raise ValueError(
+                "SFT resume checkpoint has no verified tokenizer fingerprint"
+            )
+
+        saved_config = saved_training.get("training_config")
+        if not isinstance(saved_config, Mapping):
+            raise ValueError("SFT resume checkpoint has no valid training configuration")
+        immutable_settings = (
+            "batch_size",
+            "learning_rate",
+            "weight_decay",
+            "grad_clip",
+            "eval_interval",
+            "eval_batches",
+            "log_interval",
+            "val_split",
+            "seed",
+        )
+        changed = [
+            name for name in immutable_settings
+            if saved_config.get(name) != training_config[name]
+        ]
+        if changed:
+            raise ValueError(
+                "SFT resume settings differ from the saved run: "
+                + ", ".join(changed)
+            )
+
+        start_step = resume_checkpoint.get("step")
+        if type(start_step) is not int or start_step < 1:
+            raise ValueError("SFT resume checkpoint step must be a positive integer")
+        if args.steps <= start_step:
+            raise ValueError(
+                f"SFT --steps ({args.steps}) must exceed the saved step ({start_step})"
+            )
+        best_val_loss = resume_checkpoint.get("val_loss")
+        if (
+            isinstance(best_val_loss, bool)
+            or not isinstance(best_val_loss, (int, float))
+            or not math.isfinite(float(best_val_loss))
+        ):
+            raise ValueError("SFT resume checkpoint validation loss must be finite")
+
+        optimizer_state = resume_checkpoint.get("optimizer")
+        if not isinstance(optimizer_state, Mapping):
+            raise ValueError("SFT resume checkpoint has no optimizer state")
+        rng_state = resume_checkpoint.get("rng_state")
+        if not isinstance(rng_state, Mapping):
+            raise ValueError("SFT resume checkpoint has no RNG state")
+
+        optimizer = model.configure_optimizer(
+            learning_rate=args.learning_rate,
+            weight_decay=args.weight_decay,
+        )
+        from train import validate_optimizer_state
+
+        validate_optimizer_state(optimizer, optimizer_state)
+        optimizer.load_state_dict(optimizer_state)
+        restore_sft_rng_state(rng_state)
+        print(f"Resuming assistant-only SFT from step {start_step}")
+    else:
+        model = base_model
+        optimizer = model.configure_optimizer(
+            learning_rate=args.learning_rate,
+            weight_decay=args.weight_decay,
+        )
 
     print(f"Device: {device}")
     print(f"Parameters: {model.num_parameters():,}")
@@ -310,10 +535,12 @@ def train(args: argparse.Namespace) -> None:
         "Assistant-supervised blocks: "
         f"train={len(train_data)}, validation={len(val_data)}"
     )
-    print(f"Starting assistant-only SFT for {args.steps} steps")
+    print(
+        f"Starting assistant-only SFT at step {start_step + 1} "
+        f"for {args.steps} total steps"
+    )
 
-    best_val_loss = float("inf")
-    for step in range(1, args.steps + 1):
+    for step in range(start_step + 1, args.steps + 1):
         model.train()
         x, y = _sample_batch(train_data, args.batch_size, device)
         _, loss = model(x, targets=y)
@@ -346,25 +573,18 @@ def train(args: argparse.Namespace) -> None:
                     "optimizer": optimizer.state_dict(),
                     "config": asdict(model.config),
                     "tokenizer": str(Path(args.tokenizer).resolve()),
-                    "tokenizer_sha256": sha256_file(args.tokenizer),
+                    "tokenizer_sha256": tokenizer_sha256,
                     "base_tokenizer_fingerprint_verified": base_tokenizer_verified,
+                    "rng_state": capture_sft_rng_state(),
                     "training": {
                         "method": "assistant_only_sft",
-                        "dataset": str(Path(args.dataset)),
+                        "base_checkpoint": str(Path(args.checkpoint).resolve()),
+                        "base_checkpoint_sha256": base_checkpoint_sha256,
+                        "dataset": str(Path(args.dataset).resolve()),
                         "dataset_sha256": dataset_sha256,
                         "seed": args.seed,
-                        "training_config": {
-                            "steps": args.steps,
-                            "batch_size": args.batch_size,
-                            "learning_rate": args.learning_rate,
-                            "weight_decay": args.weight_decay,
-                            "grad_clip": args.grad_clip,
-                            "eval_interval": args.eval_interval,
-                            "eval_batches": args.eval_batches,
-                            "log_interval": args.log_interval,
-                            "val_split": args.val_split,
-                            "seed": args.seed,
-                        },
+                        "device": str(device),
+                        "training_config": training_config,
                         "train_conversations": len(train_examples),
                         "validation_conversations": len(val_examples),
                         "supervised_blocks": len(train_data),
@@ -373,7 +593,6 @@ def train(args: argparse.Namespace) -> None:
                 print(f"  saved best checkpoint -> {output}")
 
     print(f"SFT complete. Best validation loss: {best_val_loss:.4f}")
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -394,6 +613,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--val-split", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--device", default=None)
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="Resume the best SFT checkpoint at --output",
+    )
     return parser
 
 

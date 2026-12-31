@@ -115,6 +115,106 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path, monkeypatch,
     assert metadata["tokenizer_sha256"] == sha256_file(tokenizer_path)
     assert validate_tokenizer_checkpoint(tokenizer_path, metadata) is True
 
+    saved_step = metadata["step"]
+    args.steps = saved_step + 1
+    args.resume = True
+
+    import sft as sft_module
+    monkeypatch.setattr(sft_module, "evaluate", lambda *unused: 0.0)
+    train(args)
+
+    resumed_model, resumed_metadata = load_model_checkpoint(output_path, "cpu")
+    assert resumed_model.config == fine_tuned.config
+    assert resumed_metadata["step"] == saved_step + 1
+    assert resumed_metadata["training"]["training_config"]["steps"] == saved_step + 1
+    assert resumed_metadata["training"]["base_checkpoint_sha256"] == sha256_file(checkpoint_path)
+
+
+def test_sft_resume_rejects_changed_dataset_before_training(tmp_path):
+    corpus = (
+        "Explain Python lists and dictionaries. "
+        "A list is ordered and mutable. "
+        "A dictionary maps keys to values. "
+        "MiniGPT assistant instruction fine tuning. "
+    ) * 40
+    tokenizer = BPETokenizer()
+    tokenizer.train(corpus, vocab_size=300)
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer.save(str(tokenizer_path))
+
+    config = GPTConfig(
+        vocab_size=len(tokenizer),
+        block_size=128,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    torch.manual_seed(11)
+    base_model = GPT(config)
+    checkpoint_path = tmp_path / "base.pt"
+    torch.save({
+        "step": 0,
+        "val_loss": 5.0,
+        "model": base_model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+    }, checkpoint_path)
+
+    records = [
+        {
+            "messages": [
+                {"role": "system", "content": "Answer briefly and accurately."},
+                {"role": "user", "content": f"Question {index}?"},
+                {"role": "assistant", "content": f"Answer {index}."},
+            ]
+        }
+        for index in range(4)
+    ]
+    dataset_path = tmp_path / "train.jsonl"
+    dataset_path.write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "sft.pt"
+    args = build_parser().parse_args([])
+    args.checkpoint = str(checkpoint_path)
+    args.tokenizer = str(tokenizer_path)
+    args.dataset = str(dataset_path)
+    args.output = str(output_path)
+    args.steps = 2
+    args.batch_size = 2
+    args.eval_interval = 1
+    args.eval_batches = 5
+    args.log_interval = 1
+    args.val_split = 0.25
+    args.seed = 7
+    args.device = "cpu"
+
+    import sft as sft_module
+    from checkpoint_utils import save_checkpoint_atomic
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr(sft_module, "evaluate", lambda *unused: 0.0)
+        train(args)
+    finally:
+        monkeypatch.undo()
+
+    args.resume = True
+    dataset_path.write_text(
+        dataset_path.read_text(encoding="utf-8") + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="dataset fingerprint"):
+        train(args)
+
 
 def test_sft_gradient_clipping_rejects_non_finite_gradients():
     model = torch.nn.Linear(2, 2)
