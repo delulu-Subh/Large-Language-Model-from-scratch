@@ -47,7 +47,7 @@ permissions:
 
 concurrency:
   group: minigpt-oasst1-sft-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   train-and-evaluate:
