@@ -414,15 +414,17 @@ def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
             f"Need at least {BLOCK_SIZE + 1} tokens, found {len(data)}."
         )
 
-    starts = torch.randint(0, len(data) - BLOCK_SIZE, (BATCH_SIZE,)).tolist()
-    x = torch.stack([
-        torch.from_numpy(data[index:index + BLOCK_SIZE].astype(np.int64))
-        for index in starts
-    ])
-    y = torch.stack([
-        torch.from_numpy(data[index + 1:index + BLOCK_SIZE + 1].astype(np.int64))
-        for index in starts
-    ])
+    # One vectorized gather replaces per-row NumPy conversions and torch.stack.
+    # Advanced indexing performs one bounded batch copy from the memory map.
+    starts = torch.randint(
+        0, len(data) - BLOCK_SIZE, (BATCH_SIZE,), dtype=torch.int64
+    ).numpy()
+    offsets = np.arange(BLOCK_SIZE + 1, dtype=np.int64)
+    indices = starts[:, None] + offsets[None, :]
+    batch_array = np.asarray(data[indices], dtype=np.int64)
+    batch_tensor = torch.from_numpy(batch_array)
+    x = batch_tensor[:, :-1]
+    y = batch_tensor[:, 1:]
 
     if device == "cuda":
         x = x.pin_memory().to(device, non_blocking=True)
@@ -1038,6 +1040,8 @@ def train(resume: bool = False) -> None:
 
     print(f"\nStarting training for {MAX_ITERS} steps ...\n")
     t0 = time.time()
+    log_window_start = time.perf_counter()
+    updates_since_log = 0
 
     for step in range(start_step, MAX_ITERS):
         lr = get_lr(step)
@@ -1064,6 +1068,11 @@ def train(resume: bool = False) -> None:
             improved = losses["val"] < best_val_loss
             if improved:
                 best_val_loss = losses["val"]
+
+            if DEVICE == "cuda":
+                torch.cuda.synchronize()
+            log_window_start = time.perf_counter()
+            updates_since_log = 0
 
             periodic_save_due = (
                 step > 0 and step % SAVE_INTERVAL == 0
@@ -1110,13 +1119,17 @@ def train(resume: bool = False) -> None:
         )
 
         optimizer.step()
+        updates_since_log += 1
 
         if step % LOG_INTERVAL == 0:
-            t1 = time.time()
-            dt = max(t1 - t0, 1e-9)
-            t0 = t1
-
-            tokens_per_sec = (BATCH_SIZE * BLOCK_SIZE * LOG_INTERVAL) / dt
+            if DEVICE == "cuda":
+                torch.cuda.synchronize()
+            dt = max(time.perf_counter() - log_window_start, 1e-9)
+            tokens_per_sec = (
+                BATCH_SIZE * BLOCK_SIZE * updates_since_log
+            ) / dt
+            log_window_start = time.perf_counter()
+            updates_since_log = 0
 
             print(
                 f"  step {step:5d} | loss {loss.item():.4f} | "
