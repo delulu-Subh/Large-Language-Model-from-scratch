@@ -299,14 +299,27 @@ def test_sft_resume_matches_uninterrupted_training(
         )
 
     full_output = tmp_path / "full.pt"
-    set_validation_losses([4.0, 3.0, 2.0, 1.0])
+    set_validation_losses([4.0, 3.0, 4.0, 2.0])
     train(make_args(full_output, steps=4))
 
     resumed_output = tmp_path / "resumed.pt"
-    set_validation_losses([4.0, 3.0])
-    train(make_args(resumed_output, steps=2))
+    set_validation_losses([4.0, 3.0, 4.0])
+    train(make_args(resumed_output, steps=3))
 
-    set_validation_losses([2.0, 1.0])
+    # Step three has a worse validation loss: --output must still hold the
+    # step-two best model, while the sidecar keeps the latest step-three state.
+    best_before_resume = torch.load(
+        resumed_output, map_location="cpu", weights_only=True
+    )
+    recovery_path = resumed_output.with_name(".resumed.pt.resume.pt")
+    latest_before_resume = torch.load(
+        recovery_path, map_location="cpu", weights_only=True
+    )
+    assert best_before_resume["step"] == 2
+    assert latest_before_resume["step"] == 3
+    assert latest_before_resume["best_val_loss"] == 3.0
+
+    set_validation_losses([2.0])
     train(make_args(resumed_output, steps=4, resume=True))
 
     full_checkpoint = torch.load(
@@ -316,7 +329,8 @@ def test_sft_resume_matches_uninterrupted_training(
         resumed_output, map_location="cpu", weights_only=True
     )
     assert full_checkpoint["step"] == resumed_checkpoint["step"] == 4
-    assert full_checkpoint["val_loss"] == resumed_checkpoint["val_loss"] == 1.0
+    assert full_checkpoint["val_loss"] == resumed_checkpoint["val_loss"] == 2.0
+    assert full_checkpoint["best_val_loss"] == resumed_checkpoint["best_val_loss"] == 2.0
 
     full_model = full_checkpoint["model"]
     resumed_model = resumed_checkpoint["model"]

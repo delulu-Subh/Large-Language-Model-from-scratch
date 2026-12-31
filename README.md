@@ -132,7 +132,10 @@ add `--resume`, and increase the total step count:
     python sft.py --resume --checkpoint checkpoint_50mb.pt --tokenizer tokenizer.json --dataset data/sft/train.jsonl --output artifacts/minigpt-sft.pt --steps 5000
 
 The resume path verifies artifact fingerprints and restores the saved optimizer
-and random-number-generator state before continuing.
+and random-number-generator state before continuing. The best-validation model
+stays at the requested output path; a hidden `.resume.pt` sidecar beside it
+stores the latest evaluated state for recovery, even when validation does not
+improve.
 
 ## Evaluate instruction following
 

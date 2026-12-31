@@ -325,6 +325,12 @@ def restore_sft_rng_state(
             )
 
 
+def _sft_resume_checkpoint_path(output_path: str | Path) -> Path:
+    """Return the sidecar path used for the latest resumable SFT state."""
+    output = Path(output_path).expanduser().resolve()
+    return output.with_name(f".{output.name}.resume.pt")
+
+
 def validate_training_args(args: argparse.Namespace) -> None:
     """Validate SFT settings before loading a checkpoint or allocating a model."""
     positive_ints = {
@@ -360,6 +366,9 @@ def validate_training_args(args: argparse.Namespace) -> None:
     output_path = Path(args.output).expanduser().resolve()
     if output_path.exists() and output_path.is_dir():
         raise ValueError("output must be a file path, not an existing directory")
+    resume_path = _sft_resume_checkpoint_path(output_path)
+    if resume_path.exists() and resume_path.is_dir():
+        raise ValueError("SFT recovery checkpoint path must be a file")
     protected_inputs = {
         "checkpoint": args.checkpoint,
         "tokenizer": args.tokenizer,
@@ -370,6 +379,10 @@ def validate_training_args(args: argparse.Namespace) -> None:
         if output_path == input_path:
             raise ValueError(
                 f"output path must be different from the {input_name} path"
+            )
+        if resume_path == input_path:
+            raise ValueError(
+                f"SFT recovery checkpoint path must be different from the {input_name} path"
             )
     if args.resume and not output_path.is_file():
         raise FileNotFoundError(
@@ -433,6 +446,7 @@ def train(args: argparse.Namespace) -> None:
     )
 
     output = Path(args.output).expanduser().resolve()
+    resume_output = _sft_resume_checkpoint_path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     training_config = {
         "steps": args.steps,
@@ -451,8 +465,9 @@ def train(args: argparse.Namespace) -> None:
 
     if args.resume:
         del base_model, base_checkpoint
+        resume_source = resume_output if resume_output.is_file() else output
         model, resume_checkpoint = load_model_checkpoint(
-            output, device, include_training_state=True
+            resume_source, device, include_training_state=True
         )
         saved_training = resume_checkpoint.get("training")
         if not isinstance(saved_training, Mapping) or (
@@ -509,7 +524,9 @@ def train(args: argparse.Namespace) -> None:
             raise ValueError(
                 f"SFT --steps ({args.steps}) must exceed the saved step ({start_step})"
             )
-        best_val_loss = resume_checkpoint.get("val_loss")
+        best_val_loss = resume_checkpoint.get(
+            "best_val_loss", resume_checkpoint.get("val_loss")
+        )
         if (
             isinstance(best_val_loss, bool)
             or not isinstance(best_val_loss, (int, float))
@@ -580,32 +597,42 @@ def train(args: argparse.Namespace) -> None:
                 model, val_data, args.batch_size, args.eval_batches, device
             )
             print(f"step {step:5d} | validation loss {val_loss:.4f}")
-            if val_loss < best_val_loss:
+            is_best = val_loss < best_val_loss
+            if is_best:
                 best_val_loss = val_loss
-                save_checkpoint_atomic({
-                    "step": step,
-                    "val_loss": val_loss,
-                    "model": model.state_dict(),
-                    "optimizer": optimizer.state_dict(),
-                    "config": asdict(model.config),
-                    "tokenizer": str(Path(args.tokenizer).resolve()),
-                    "tokenizer_sha256": tokenizer_sha256,
-                    "base_tokenizer_fingerprint_verified": base_tokenizer_verified,
-                    "rng_state": capture_sft_rng_state(),
-                    "training": {
-                        "method": "assistant_only_sft",
-                        "base_checkpoint": str(Path(args.checkpoint).resolve()),
-                        "base_checkpoint_sha256": base_checkpoint_sha256,
-                        "dataset": str(Path(args.dataset).resolve()),
-                        "dataset_sha256": dataset_sha256,
-                        "seed": args.seed,
-                        "device": str(device),
-                        "training_config": training_config,
-                        "train_conversations": len(train_examples),
-                        "validation_conversations": len(val_examples),
-                        "supervised_blocks": len(train_data),
-                    },
-                }, output)
+
+            checkpoint_payload = {
+                "step": step,
+                "val_loss": val_loss,
+                "best_val_loss": best_val_loss,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "config": asdict(model.config),
+                "tokenizer": str(Path(args.tokenizer).resolve()),
+                "tokenizer_sha256": tokenizer_sha256,
+                "base_tokenizer_fingerprint_verified": base_tokenizer_verified,
+                "rng_state": capture_sft_rng_state(),
+                "training": {
+                    "method": "assistant_only_sft",
+                    "base_checkpoint": str(Path(args.checkpoint).resolve()),
+                    "base_checkpoint_sha256": base_checkpoint_sha256,
+                    "dataset": str(Path(args.dataset).resolve()),
+                    "dataset_sha256": dataset_sha256,
+                    "seed": args.seed,
+                    "device": str(device),
+                    "training_config": training_config,
+                    "train_conversations": len(train_examples),
+                    "validation_conversations": len(val_examples),
+                    "supervised_blocks": len(train_data),
+                },
+            }
+
+            # Always retain the latest evaluated training state for recovery.
+            # Keep --output reserved for the best validation checkpoint used
+            # for inference and evaluation.
+            save_checkpoint_atomic(checkpoint_payload, resume_output)
+            if is_best:
+                save_checkpoint_atomic(checkpoint_payload, output)
                 print(f"  saved best checkpoint -> {output}")
 
     print(f"SFT complete. Best validation loss: {best_val_loss:.4f}")
