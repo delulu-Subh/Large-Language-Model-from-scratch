@@ -13,11 +13,16 @@ from pathlib import Path
 from typing import Any
 
 from chat_format import (
-    ASSISTANT_TOKEN, END_MESSAGE_TOKEN, END_TURN_TOKEN, USER_TOKEN,
+    END_MESSAGE_TOKEN,
+    END_TURN_TOKEN,
+    ROLE_TOKENS,
     escape_content_markers,
 )
 from prepare_oasst1 import (
-    DATASET_ID, DATASET_LICENSE, DATASET_REVISION, _is_usable_message,
+    DATASET_ID,
+    DATASET_LICENSE,
+    DATASET_REVISION,
+    build_sft_examples,
 )
 
 DEFAULT_OUTPUT = "data/pretraining/input.jsonl"
@@ -76,58 +81,61 @@ def build_pretraining_documents(
     max_messages: int = 50_000,
     language: str = "en",
 ) -> tuple[list[dict[str, str]], int]:
-    """Serialize complete OASST1 message trees as independently split documents."""
+    """Serialize one deterministic best-ranked root-to-leaf path per OASST tree.
+
+    This intentionally reuses the SFT path reconstruction. Concatenating every
+    node in a branched tree would place mutually exclusive assistant responses
+    next to one another and teach the language model invalid dialogue order.
+    """
     if type(max_messages) is not int or max_messages < 2:
         raise ValueError("max_messages must be an integer of at least 2")
     if not isinstance(language, str) or not language.strip():
         raise ValueError("language must be a non-empty string")
 
-    eligible: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for row in rows:
-        if not isinstance(row, Mapping):
-            raise ValueError("Every OASST1 row must be a mapping")
-        message_id = row.get("message_id")
-        if not isinstance(message_id, str) or not message_id:
-            continue
-        if message_id in seen_ids:
-            raise ValueError(f"Duplicate OASST message_id: {message_id}")
-        seen_ids.add(message_id)
-        if _is_usable_message(row, language=language):
-            eligible.append(dict(row))
-
-    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in eligible:
-        tree_id = row.get("message_tree_id")
-        group_id = str(tree_id) if isinstance(tree_id, str) and tree_id else row["message_id"]
-        groups[group_id].append(row)
+    # The OASST helper selects one rank-preferred root-to-leaf path per message
+    # tree, with the same conservative review filters and role validation used
+    # by SFT. Ask for all candidate trees; the message limit is applied below
+    # without ever cutting an individual path in half.
+    conversations = build_sft_examples(
+        rows,
+        max_conversations=1_000_000,
+        seed=0,
+        language=language,
+        split="train",
+    )
+    conversations.sort(
+        key=lambda item: str(item.get("source", {}).get("message_tree_id") or "")
+    )
 
     documents: list[dict[str, str]] = []
     selected_messages = 0
-    for group_id in sorted(groups):
-        group = sorted(
-            groups[group_id],
-            key=lambda row: (
-                str(row.get("created_date") or ""),
-                str(row.get("message_id") or ""),
-            ),
-        )
-        # Include whole trees only. The limit is a target; the final document
-        # may take the selected message count slightly above max_messages.
-        if documents and selected_messages >= max_messages:
-            break
+    for conversation in conversations:
+        messages = conversation["messages"]
+        source = conversation["source"]
+        message_ids = source.get("message_ids", [])
+        message_count = len(message_ids)
+        if message_count < 2:
+            continue
+        if documents and selected_messages + message_count > max_messages:
+            continue
+
         parts: list[str] = []
-        for row in group:
-            assistant = row["role"] == "assistant"
-            role_token = ASSISTANT_TOKEN if assistant else USER_TOKEN
-            terminator = END_TURN_TOKEN if assistant else END_MESSAGE_TOKEN
-            body = escape_content_markers(str(row["text"]).strip())
-            parts.append(f"{role_token}\n{body}{terminator}\n")
+        for message in messages:
+            role = message["role"]
+            content = escape_content_markers(message["content"])
+            terminator = (
+                END_TURN_TOKEN if role == "assistant" else END_MESSAGE_TOKEN
+            )
+            parts.append(f"{ROLE_TOKENS[role]}\\n{content}{terminator}\\n")
+
+        tree_id = str(source["message_tree_id"])
         documents.append({
-            "id": f"oasst1:{group_id}",
+            "id": f"oasst1:{tree_id}",
             "text": "".join(parts),
         })
-        selected_messages += len(group)
+        selected_messages += message_count
+        if selected_messages >= max_messages:
+            break
 
     if selected_messages < 2 or not documents:
         raise ValueError("Fewer than two eligible reviewed OASST1 messages remained")
