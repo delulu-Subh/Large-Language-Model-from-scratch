@@ -120,6 +120,103 @@ def test_gpt_generate_zero_tokens_is_a_no_op_and_top_k_zero_disables_filter():
     assert generated.shape == (1, 5)
 
 
+def test_generation_requires_eval_mode():
+    model = tiny_model().train()
+    with pytest.raises(RuntimeError, match=r"model.eval\(\)"):
+        model.generate(torch.tensor([[1, 2]]), max_new_tokens=1)
+
+
+def test_generation_stops_when_eos_is_emitted(monkeypatch):
+    model = tiny_model().eval()
+
+    def eos_logits(input_ids, past_key_values=None):
+        logits = torch.zeros(
+            (input_ids.shape[0], 1, model.config.vocab_size),
+            device=input_ids.device,
+        )
+        logits[:, :, 17] = 100.0
+        cache_shape = (
+            input_ids.shape[0],
+            model.config.n_head,
+            input_ids.shape[1],
+            model.config.n_embd // model.config.n_head,
+        )
+        key = torch.zeros(cache_shape, device=input_ids.device)
+        return logits, ((key, torch.zeros_like(key)),)
+
+    monkeypatch.setattr(model, "forward_cached", eos_logits)
+    generated = model.generate(
+        torch.tensor([[1, 2]]),
+        max_new_tokens=10,
+        temperature=0,
+        eos_token_id=17,
+    )
+    assert generated.tolist() == [[1, 2, 17]]
+
+
+def test_generation_top_k_keeps_exactly_k_tokens_when_logits_tie(monkeypatch):
+    model = tiny_model().eval()
+    observed_support = []
+
+    def tied_logits(input_ids, past_key_values=None):
+        logits = torch.zeros(
+            (input_ids.shape[0], 1, model.config.vocab_size),
+            device=input_ids.device,
+        )
+        cache_shape = (
+            input_ids.shape[0],
+            model.config.n_head,
+            input_ids.shape[1],
+            model.config.n_embd // model.config.n_head,
+        )
+        key = torch.zeros(cache_shape, device=input_ids.device)
+        return logits, ((key, torch.zeros_like(key)),)
+
+    def capture_multinomial(probabilities, num_samples):
+        observed_support.extend(
+            (probabilities > 0).sum(dim=-1).tolist()
+        )
+        return probabilities.argmax(dim=-1, keepdim=True)
+
+    monkeypatch.setattr(model, "forward_cached", tied_logits)
+    monkeypatch.setattr(torch, "multinomial", capture_multinomial)
+    model.generate(
+        torch.tensor([[1, 2]]),
+        max_new_tokens=1,
+        temperature=1.0,
+        top_k=2,
+    )
+    assert observed_support == [2]
+
+
+def test_generation_rejects_top_k_above_vocabulary_size():
+    model = tiny_model().eval()
+    with pytest.raises(ValueError, match="cannot exceed"):
+        model.generate(torch.tensor([[1, 2]]), max_new_tokens=1, top_k=301)
+
+
+def test_attention_and_mlp_residual_projections_share_scaled_initialization(
+    preserve_global_rng_state,
+):
+    torch.manual_seed(45)
+    config = GPTConfig(
+        vocab_size=512,
+        block_size=32,
+        n_layer=2,
+        n_head=4,
+        n_embd=128,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    expected_std = 0.02 / (2 * config.n_layer) ** 0.5
+
+    for block in model.transformer["h"]:
+        attention_std = block.attn.c_proj.weight.std(unbiased=False).item()
+        mlp_std = block.ffn.net[2].weight.std(unbiased=False).item()
+        assert abs(attention_std - expected_std) < expected_std * 0.05
+        assert abs(mlp_std - expected_std) < expected_std * 0.05
+
+
 def test_model_rejects_all_masked_targets_instead_of_returning_nan():
     import pytest
 
