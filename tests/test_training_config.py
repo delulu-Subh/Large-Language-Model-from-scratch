@@ -562,16 +562,6 @@ def test_load_checkpoint_rejects_invalid_metadata_before_state_mutation(
     assert current_numpy[2:] == original_numpy[2:]
 
 
-@pytest.mark.parametrize(
-    ("step", "val_loss", "best_val_loss", "message"),
-    [
-        (-1, 1.0, 1.0, "step must be a non-negative integer"),
-        (True, 1.0, 1.0, "step must be a non-negative integer"),
-        (1, float("nan"), 1.0, "val_loss must be a finite number"),
-        (1, 1.0, float("nan"), "best_val_loss must be a finite number"),
-        (1, 1.0, 1.5, "best_val_loss cannot exceed the checkpoint val_loss"),
-    ],
-)
 def test_load_checkpoint_rejects_malformed_rng_before_mutating_training_state(
     tmp_path, monkeypatch, preserve_global_rng_state
 ):
@@ -617,6 +607,16 @@ def test_load_checkpoint_rejects_malformed_rng_before_mutating_training_state(
     assert current_numpy_rng[2:] == original_numpy_rng[2:]
 
 
+@pytest.mark.parametrize(
+    ("step", "val_loss", "best_val_loss", "message"),
+    [
+        (-1, 1.0, 1.0, "step must be a non-negative integer"),
+        (True, 1.0, 1.0, "step must be a non-negative integer"),
+        (1, float("nan"), 1.0, "val_loss must be a finite number"),
+        (1, 1.0, float("nan"), "best_val_loss must be a finite number"),
+        (1, 1.0, 1.5, "best_val_loss cannot exceed the checkpoint val_loss"),
+    ],
+)
 def test_save_checkpoint_rejects_invalid_scalar_metadata(
     tmp_path, monkeypatch, step, val_loss, best_val_loss, message
 ):
