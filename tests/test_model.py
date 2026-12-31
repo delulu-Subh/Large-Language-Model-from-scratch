@@ -428,21 +428,21 @@ def test_gpt_generate_rebuilds_cache_when_context_window_slides(monkeypatch):
     ]
 
 
-def test_gpt_generate_uses_full_forward_while_training(monkeypatch):
-    model = tiny_model().train()
+def test_gpt_generate_uses_kv_cache_in_eval_mode(monkeypatch):
+    model = tiny_model().eval()
     calls = []
-    original_forward = model.forward
+    original_forward_cached = model.forward_cached
 
-    def track_forward(input_ids, targets=None, **kwargs):
+    def track_forward_cached(input_ids, past_key_values=None):
         calls.append(input_ids.shape[1])
-        return original_forward(input_ids, targets, **kwargs)
+        return original_forward_cached(input_ids, past_key_values)
 
-    monkeypatch.setattr(model, "forward", track_forward)
+    monkeypatch.setattr(model, "forward_cached", track_forward_cached)
     monkeypatch.setattr(
         model,
-        "forward_cached",
+        "forward",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("training mode must not use the inference cache")
+            AssertionError("evaluation generation should use the KV cache")
         ),
     )
     prompt = torch.tensor([[1, 2, 3]])
@@ -454,5 +454,5 @@ def test_gpt_generate_uses_full_forward_while_training(monkeypatch):
     )
 
     assert generated.shape == (1, 6)
-    assert calls == [3, 4, 5]
+    assert calls == [3, 1, 1]
 
