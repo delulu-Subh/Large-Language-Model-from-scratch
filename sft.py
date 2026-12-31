@@ -306,6 +306,13 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
                 RuntimeWarning,
                 stacklevel=2,
             )
+    elif torch.cuda.is_available():
+        warnings.warn(
+            "The SFT checkpoint has no CUDA RNG state; resumed training on CUDA "
+            "will not be bit-for-bit reproducible.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     if mps_state is not None:
         if mps_backend is None:
             warnings.warn(
@@ -316,6 +323,13 @@ def restore_sft_rng_state(state: Mapping[str, Any]) -> None:
             )
         else:
             mps_backend.set_rng_state(mps_state.detach().cpu())
+    elif mps_backend is not None:
+        warnings.warn(
+            "The SFT checkpoint has no MPS RNG state; resumed training on MPS "
+            "will not be bit-for-bit reproducible.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
 
 def validate_training_args(args: argparse.Namespace) -> None:

@@ -130,7 +130,9 @@ def test_one_step_sft_saves_loadable_assistant_checkpoint(tmp_path, monkeypatch,
     assert resumed_metadata["training"]["base_checkpoint_sha256"] == sha256_file(checkpoint_path)
 
 
-def test_sft_resume_rejects_changed_dataset_before_training(tmp_path):
+def test_sft_resume_rejects_changed_dataset_before_training(
+    tmp_path, monkeypatch, preserve_global_rng_state
+):
     corpus = (
         "Explain Python lists and dictionaries. "
         "A list is ordered and mutable. "
@@ -199,13 +201,8 @@ def test_sft_resume_rejects_changed_dataset_before_training(tmp_path):
     args.device = "cpu"
 
     import sft as sft_module
-    from checkpoint_utils import save_checkpoint_atomic
-    monkeypatch = pytest.MonkeyPatch()
-    try:
-        monkeypatch.setattr(sft_module, "evaluate", lambda *unused: 0.0)
-        train(args)
-    finally:
-        monkeypatch.undo()
+    monkeypatch.setattr(sft_module, "evaluate", lambda *unused: 0.0)
+    train(args)
 
     args.resume = True
     dataset_path.write_text(
