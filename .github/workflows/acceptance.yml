@@ -94,6 +94,10 @@ jobs:
       - name: Exercise trained model through the browser and restart the container
         run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --output artifacts/browser-acceptance.json
 
+      - name: Capture container logs on acceptance failure
+        if: failure()
+        run: docker logs minigpt-acceptance 2>&1 || true
+
       - name: Upload acceptance evidence
         if: always()
         uses: actions/upload-artifact@v7

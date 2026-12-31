@@ -46,7 +46,7 @@ def wait_for_model(base_url: str, timeout_seconds: int = 180) -> dict[str, Any]:
                     raise AssertionError("The SFT checkpoint has no positive training step")
                 return model
             last_error = str(health.get("model_error") or health.get("status"))
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             last_error = str(exc)
         time.sleep(2)
     raise TimeoutError(f"Trained model did not become ready: {last_error}")
