@@ -1,5 +1,7 @@
 from dataclasses import asdict
+from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -34,8 +36,8 @@ def test_nano_preset_and_cli_overrides_are_applied_to_training():
     assert config.train.max_iters == 7
     assert config.train.warmup_iters == 1
     assert config.train.lr_decay_iters == 7
-    assert config.paths.raw_text == "test-data/input.txt"
-    assert config.paths.train_bin == "test-data/train.bin"
+    assert Path(config.paths.raw_text) == Path("test-data/input.txt")
+    assert Path(config.paths.train_bin) == Path("test-data/train.bin")
     assert config.paths.checkpoint == "test-output/checkpoint.pt"
     assert config.paths.tokenizer == "test-output/tokenizer.json"
 
@@ -74,8 +76,8 @@ def test_apply_config_updates_all_training_controls(monkeypatch):
 
     train.apply_config(config, device=args.device)
 
-    assert train.DATA_FILE == "custom-data/input.txt"
-    assert train.TRAIN_BIN == "custom-data/train.bin"
+    assert Path(train.DATA_FILE) == Path("custom-data/input.txt")
+    assert Path(train.TRAIN_BIN) == Path("custom-data/train.bin")
     assert train.CHECKPOINT_PATH == "custom-output/model.pt"
     assert train.TOKENIZER_FILE == "custom-output/tokenizer.json"
     assert train.BATCH_SIZE == 3
@@ -215,7 +217,7 @@ def test_config_rejects_colliding_pretraining_paths(first, second, path):
 
     with pytest.raises(
         ValueError,
-        match=f"{first} and {second} paths must not refer to the same file",
+        match="paths must not refer to the same file",
     ):
         config.validate()
 

@@ -768,7 +768,11 @@ def test_api_rejects_non_finite_sampling_parameters(tmp_path):
             for value in (float("nan"), float("inf"), float("-inf")):
                 response = client.post(
                     f"/api/conversations/{conversation_id}/messages",
-                    json={"content": "Hello", field: value},
+                    content=json.dumps(
+                        {"content": "Hello", field: value},
+                        allow_nan=True,
+                    ),
+                    headers={"Content-Type": "application/json"},
                 )
                 assert response.status_code == 422
 

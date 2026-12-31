@@ -263,6 +263,9 @@ class Config:
         manifest_path = os.path.normcase(
             str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
         )
+        if resolved_paths["raw_text"] == manifest_path:
+            raise ValueError("raw_text path must not overwrite the pretraining manifest")
+
         all_paths = {
             **resolved_paths,
             "manifest": manifest_path,
