@@ -7,9 +7,14 @@ import json
 import subprocess
 import time
 from pathlib import Path
+import sys
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from tokenizer import BPETokenizer
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
