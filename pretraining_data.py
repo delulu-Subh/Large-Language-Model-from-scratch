@@ -13,6 +13,7 @@ import numpy as np
 
 
 SPLIT_ALGORITHM = "sha256-document-id-mod-100-v1"
+TOKEN_LAYOUT = "independent-document-context-windows-v1"
 TRAIN_PERCENT = 80
 VALIDATION_PERCENT = 10
 
@@ -148,7 +149,7 @@ def write_token_splits(
         path.parent.mkdir(parents=True, exist_ok=True)
 
     counts = {
-        split: {"documents": 0, "tokens": 0}
+        split: {"documents": 0, "tokens": 0, "ranges": []}
         for split in destinations
     }
     source_chars = 0
@@ -183,8 +184,14 @@ def write_token_splits(
                     raise ValueError(
                         f"Tokenizer produced an out-of-range ID for document {document['id']!r}"
                     )
+                token_offset = counts[split]["tokens"]
                 token_ids.append(eos_token_id)
                 np.asarray(token_ids, dtype=np.uint16).tofile(outputs[split])
+                counts[split]["ranges"].append({
+                    "id": document["id"],
+                    "offset": token_offset,
+                    "length": len(token_ids),
+                })
                 counts[split]["documents"] += 1
                 counts[split]["tokens"] += len(token_ids)
 
@@ -193,10 +200,13 @@ def write_token_splits(
                 os.fsync(handle.fileno())
 
         for split, path in destinations.items():
-            if counts[split]["tokens"] <= block_size:
+            valid_starts = sum(
+                max(int(item["length"]) - 1, 0)
+                for item in counts[split]["ranges"]
+            )
+            if valid_starts < 1:
                 raise ValueError(
-                    f"The {split} split has {counts[split]['tokens']} tokens across "
-                    f"{counts[split]['documents']} documents; need more than block_size={block_size}. "
+                    f"The {split} split contains no document with at least two tokens. "
                     "Add more source documents or adjust the deterministic split."
                 )
 
