@@ -95,17 +95,17 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         context = browser.new_context()
+        browser_settings = {
+            "system_prompt": COMPACT_SYSTEM_PROMPT,
+            "temperature": 0.7,
+            "top_k": 20,
+            "top_p": 0.9,
+            "max_new_tokens": 32,
+        }
         context.add_init_script(
-            """() => {
-              localStorage.setItem("minigpt-generation-settings", JSON.stringify({
-                system_prompt: %s,
-                temperature: 0.7,
-                top_k: 20,
-                top_p: 0.9,
-                max_new_tokens: 32
-              }));
-            }"""
-            % json.dumps(COMPACT_SYSTEM_PROMPT)
+            "localStorage.setItem('minigpt-generation-settings', "
+            + json.dumps(json.dumps(browser_settings))
+            + ");"
         )
         page = context.new_page()
         page.on("pageerror", lambda error: browser_errors.append(str(error)))
