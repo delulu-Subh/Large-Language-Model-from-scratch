@@ -52,6 +52,10 @@ def wait_for_model(base_url: str, timeout_seconds: int = 180) -> dict[str, Any]:
                     raise AssertionError(
                         "The trained acceptance checkpoint is smaller than the small-model preset"
                     )
+                if model.get("tokenizer_fingerprint_verified") is not True:
+                    raise AssertionError(
+                        "The loaded model does not verify the exact tokenizer file fingerprint"
+                    )
                 return model
             last_error = str(health.get("model_error") or health.get("status"))
         except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
