@@ -258,7 +258,7 @@ def write_jsonl_atomic(
     count = 0
 
     try:
-        with temporary.open("w", encoding="utf-8", newline="\\n") as handle:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
             for example in examples:
                 if not isinstance(example, Mapping) or not isinstance(
                     example.get("messages"), list
@@ -270,7 +270,7 @@ def write_jsonl_atomic(
                     allow_nan=False,
                     separators=(",", ":"),
                 ))
-                handle.write("\\n")
+                handle.write("\n")
                 count += 1
 
             if count < 2:
