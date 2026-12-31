@@ -604,12 +604,28 @@ def validate_rng_state(state: dict | None) -> bool:
                 raise ValueError("Checkpoint CUDA RNG state is invalid") from exc
 
     mps_state = state.get("torch_mps")
-    if mps_state is not None and (
-        not isinstance(mps_state, torch.Tensor)
-        or mps_state.dtype != torch.uint8
-        or mps_state.ndim != 1
-    ):
-        raise ValueError("Checkpoint MPS RNG state must be a one-dimensional uint8 tensor")
+    if mps_state is not None:
+        if (
+            not isinstance(mps_state, torch.Tensor)
+            or mps_state.dtype != torch.uint8
+            or mps_state.ndim != 1
+        ):
+            raise ValueError(
+                "Checkpoint MPS RNG state must be a one-dimensional uint8 tensor"
+            )
+
+        mps_backend = _available_mps_rng_backend()
+        if mps_backend is not None:
+            # MPS exposes the default generator rather than an independent
+            # torch.Generator. Validate its opaque state against the backend,
+            # then restore the live state before touching model/optimizer data.
+            original_mps_state = mps_backend.get_rng_state()
+            try:
+                mps_backend.set_rng_state(mps_state.detach().cpu())
+            except (RuntimeError, TypeError, ValueError) as exc:
+                raise ValueError("Checkpoint MPS RNG state is invalid") from exc
+            finally:
+                mps_backend.set_rng_state(original_mps_state)
 
     return True
 

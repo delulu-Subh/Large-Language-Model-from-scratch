@@ -375,6 +375,34 @@ def test_restore_rng_state_warns_when_saved_mps_state_cannot_be_restored(
         assert train.restore_rng_state(state) is True
 
 
+def test_validate_rng_state_rejects_malformed_mps_state_without_changing_rng(
+    monkeypatch,
+):
+    class FakeMPSBackend:
+        def __init__(self):
+            self.original = torch.tensor([7, 8], dtype=torch.uint8)
+            self.state = self.original.clone()
+
+        def get_rng_state(self):
+            return self.state.clone()
+
+        def set_rng_state(self, value):
+            if torch.equal(value, torch.tensor([9, 9], dtype=torch.uint8)):
+                raise RuntimeError("invalid MPS generator state")
+            self.state = value.clone()
+
+    backend = FakeMPSBackend()
+    monkeypatch.setattr(train, "_available_mps_rng_backend", lambda: backend)
+    malformed = {
+        "torch_mps": torch.tensor([9, 9], dtype=torch.uint8),
+    }
+
+    with pytest.raises(ValueError, match="Checkpoint MPS RNG state is invalid"):
+        train.validate_rng_state(malformed)
+
+    assert torch.equal(backend.state, backend.original)
+
+
 def test_restore_rng_state_warns_when_checkpoint_has_no_cuda_state(
     monkeypatch,
 ):
