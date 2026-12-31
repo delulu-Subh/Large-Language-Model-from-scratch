@@ -19,7 +19,7 @@ def configure_paths(monkeypatch, tmp_path):
             "text": (base_text * 4) + f" record number {index}.",
         })
     source.write_text(
-        "".join(json.dumps(record, ensure_ascii=False) + "\\n" for record in records),
+        "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
         encoding="utf-8",
     )
     tokenizer = tmp_path / "tokenizer.json"
@@ -95,7 +95,7 @@ def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
         handle.write(json.dumps({
             "id": "new-document-unique",
             "text": "additional training document " * 30,
-        }) + "\\n")
+        }) + "\n")
     train.prepare_data()
     after = json.loads(manifest.read_text(encoding="utf-8"))["signature"]["source_size_bytes"]
 
