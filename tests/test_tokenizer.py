@@ -242,3 +242,43 @@ def test_tokenizer_load_rejects_vocabularies_that_exceed_uint16_capacity(tmp_pat
 
     with pytest.raises(ValueError, match="between 256 and 65,536"):
         BPETokenizer.load(str(path))
+
+    
+
+def test_reserved_eos_token_round_trips_and_is_not_decoded_as_text(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("reserved EOS token test " * 30, vocab_size=320)
+    base_vocab_size = len(tokenizer.vocab)
+    eos_id = tokenizer.add_eos_token()
+
+    assert eos_id == base_vocab_size
+    assert len(tokenizer) == base_vocab_size + 1
+    encoded = tokenizer.encode("a document") + [eos_id]
+    assert tokenizer.decode(encoded) == "a document"
+
+    path = tmp_path / "tokenizer-with-eos.json"
+    tokenizer.save(str(path))
+    loaded = BPETokenizer.load(str(path))
+    assert loaded.eos_token_id == eos_id
+    assert len(loaded) == len(tokenizer)
+    assert loaded.decode(loaded.encode("another document") + [eos_id]) == (
+        "another document"
+    )
+
+
+def test_legacy_tokenizer_loads_without_special_token_metadata(tmp_path):
+    tokenizer = BPETokenizer()
+    tokenizer.train("legacy tokenizer compatibility " * 20, vocab_size=300)
+    path = tmp_path / "legacy-tokenizer.json"
+    tokenizer.save(str(path))
+    import json
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("base_vocab_size")
+    data.pop("special_tokens")
+    data["vocab_size"] = len(tokenizer.vocab)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    loaded = BPETokenizer.load(str(path))
+    assert loaded.eos_token_id is None
+    assert len(loaded) == len(tokenizer.vocab)

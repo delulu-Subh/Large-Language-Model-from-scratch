@@ -95,6 +95,23 @@ class BPETokenizer:
         self.vocab_size: int = 0
         self.merges: dict[tuple[int, int], int] = {}  # (a, b) → new_id
         self.vocab: dict[int, bytes] = {}              # id → raw bytes
+        self.special_tokens: dict[str, int] = {}
+        self.eos_token_id: int | None = None
+
+    def add_eos_token(self) -> int:
+        """Reserve a vocabulary ID for document termination and generation stop."""
+        token = "<|endoftext|>"
+        if token in self.special_tokens:
+            self.eos_token_id = self.special_tokens[token]
+            self.vocab_size = len(self)
+            return self.eos_token_id
+        token_id = len(self)
+        if token_id > 65_535:
+            raise ValueError("No uint16 token ID remains for the EOS special token")
+        self.special_tokens[token] = token_id
+        self.eos_token_id = token_id
+        self.vocab_size = len(self)
+        return token_id
 
     # ------------------------------------------------------------------
     # 1. TRAIN
@@ -126,6 +143,8 @@ class BPETokenizer:
         self.vocab_size = vocab_size
         self.vocab = {index: bytes([index]) for index in range(256)}
         self.merges = {}
+        self.special_tokens = {}
+        self.eos_token_id = None
 
         if verbose:
             print(
@@ -383,8 +402,17 @@ class BPETokenizer:
         Note: bytes that don't form valid UTF-8 are replaced with '?'
               (this can happen at document boundaries).
         """
-        # Look up each ID's byte representation and concatenate
-        raw_bytes: bytes = b"".join(self.vocab[i] for i in ids)
+        # Special tokens have no byte representation and are omitted from
+        # decoded text. Unknown IDs remain errors rather than silently vanishing.
+        raw_bytes: bytes = b"".join(
+            self.vocab[token_id]
+            for token_id in ids
+            if token_id in self.vocab
+        )
+        known_ids = set(self.vocab) | set(self.special_tokens.values())
+        unknown = [token_id for token_id in ids if token_id not in known_ids]
+        if unknown:
+            raise KeyError(f"Unknown tokenizer ID: {unknown[0]}")
 
         # Decode from UTF-8, replacing any invalid byte sequences
         return raw_bytes.decode("utf-8", errors="replace")
@@ -411,7 +439,9 @@ class BPETokenizer:
         vocab_list = [[token_id, token_bytes.hex()] for token_id, token_bytes in self.vocab.items()]
 
         data = {
-            "vocab_size": self.vocab_size,
+            "vocab_size": len(self),
+            "base_vocab_size": len(self.vocab),
+            "special_tokens": self.special_tokens,
             "merges": merges_list,
             "vocab": vocab_list,
         }
@@ -453,18 +483,42 @@ class BPETokenizer:
             raise ValueError("Tokenizer file must contain a JSON object")
 
         vocab_size = data.get("vocab_size")
+        base_vocab_size = data.get("base_vocab_size", vocab_size)
+        raw_special_tokens = data.get("special_tokens", {})
         raw_merges = data.get("merges")
         raw_vocab = data.get("vocab")
-        if type(vocab_size) is not int or not 256 <= vocab_size <= 65_536:
+        if (
+            type(vocab_size) is not int
+            or type(base_vocab_size) is not int
+            or not 256 <= base_vocab_size <= 65_536
+            or not base_vocab_size <= vocab_size <= 65_536
+        ):
             raise ValueError(
-                "Tokenizer vocab_size must be an integer between 256 and "
+                "Tokenizer vocabulary sizes must be integers between 256 and "
                 "65,536 for uint16 token storage"
+            )
+        if not isinstance(raw_special_tokens, dict):
+            raise ValueError("Tokenizer special_tokens must be a JSON object")
+        special_tokens: dict[str, int] = {}
+        for token, token_id in raw_special_tokens.items():
+            if (
+                not isinstance(token, str)
+                or not token
+                or type(token_id) is not int
+                or not base_vocab_size <= token_id < vocab_size
+                or token_id in special_tokens.values()
+            ):
+                raise ValueError("Tokenizer special token entry is malformed")
+            special_tokens[token] = token_id
+        if set(special_tokens.values()) != set(range(base_vocab_size, vocab_size)):
+            raise ValueError(
+                "Tokenizer special token IDs must be contiguous after the BPE vocabulary"
             )
         if not isinstance(raw_merges, list) or not isinstance(raw_vocab, list):
             raise ValueError("Tokenizer file must contain merges and vocab arrays")
-        if len(raw_merges) != vocab_size - 256:
+        if len(raw_merges) != base_vocab_size - 256:
             raise ValueError(
-                "Tokenizer merge count does not match vocab_size; "
+                "Tokenizer merge count does not match the base vocabulary; "
                 "the vocabulary may be incomplete"
             )
 
@@ -490,10 +544,10 @@ class BPETokenizer:
                 raise ValueError(f"Tokenizer vocabulary token {token_id} is empty")
             vocab[token_id] = token_bytes
 
-        if set(vocab) != set(range(vocab_size)):
+        if set(vocab) != set(range(base_vocab_size)):
             raise ValueError(
-                "Tokenizer vocabulary IDs must be contiguous from zero through "
-                "vocab_size - 1"
+                "Tokenizer BPE vocabulary IDs must be contiguous from zero "
+                "through base_vocab_size - 1"
             )
 
         for token_id in range(256):
@@ -536,6 +590,8 @@ class BPETokenizer:
         tok.vocab_size = vocab_size
         tok.merges = merges
         tok.vocab = vocab
+        tok.special_tokens = special_tokens
+        tok.eos_token_id = special_tokens.get("<|endoftext|>")
 
         print(f"Tokenizer loaded from {path}  (vocab_size={tok.vocab_size})")
         return tok
@@ -545,8 +601,8 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def __len__(self) -> int:
-        """Number of tokens in the vocabulary."""
-        return len(self.vocab)
+        """Number of BPE and reserved special tokens in the model vocabulary."""
+        return len(self.vocab) + len(self.special_tokens)
 
     def __repr__(self) -> str:
         return f"BPETokenizer(vocab_size={self.vocab_size}, merges={len(self.merges)})"
