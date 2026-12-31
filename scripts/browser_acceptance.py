@@ -11,6 +11,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from tokenizer import BPETokenizer
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
@@ -158,10 +159,22 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
         # successful turns prove the runtime trims complete old turns.
         stress_prompts = [
             f"Long context turn {turn}: "
-            + ("context " * 48)
+            + ("context " * 96)
             + "Please respond briefly."
             for turn in range(1, 9)
         ]
+        stress_tokenizer = BPETokenizer.load(
+            Path(__file__).resolve().parents[1] / "tokenizer.json"
+        )
+        stress_user_tokens = sum(
+            len(stress_tokenizer.encode(prompt)) for prompt in stress_prompts
+        )
+        if stress_user_tokens <= int(model["context_length"]):
+            raise AssertionError(
+                "The stress prompts do not exceed the model context window: "
+                f"{stress_user_tokens} user-content tokens for "
+                f"{model['context_length']} context tokens"
+            )
         for prompt in stress_prompts:
             reply = submit_message(page, prompt)
             if not reply:
@@ -240,6 +253,7 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
         },
         "conversation_id": conversation_id,
         "persisted_messages": len(saved_after_restart),
+        "stress_test_user_content_tokens": stress_user_tokens,
         "checks": checks,
         "browser_errors": browser_errors,
         "limits": [
