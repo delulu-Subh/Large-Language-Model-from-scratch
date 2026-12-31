@@ -56,7 +56,7 @@ jobs:
   frontend-build:
     name: Frontend typecheck and production build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -72,3 +72,76 @@ jobs:
         run: npm run build
       - name: Validate Docker Compose configuration
         run: docker compose config --quiet
+      - name: Build production Docker image
+        run: docker build --tag minigpt:ci .
+      - name: Smoke-test packaged model and streamed chat API
+        shell: bash
+        run: |
+          docker run --detach --name minigpt-ci --publish 127.0.0.1:8000:8000 minigpt:ci
+
+          if python - <<'PY'
+          import json
+          import time
+          from urllib.request import Request, urlopen
+
+          base = "http://127.0.0.1:8000"
+
+          def get_json(path):
+              with urlopen(f"{base}{path}", timeout=10) as response:
+                  return json.load(response)
+
+          deadline = time.monotonic() + 120
+          health = None
+          last_error = None
+          while time.monotonic() < deadline:
+              try:
+                  health = get_json("/api/health")
+                  if health.get("model_loaded") is True:
+                      break
+                  last_error = health.get("model_error") or health.get("status")
+              except Exception as exc:
+                  last_error = str(exc)
+              time.sleep(2)
+          else:
+              raise SystemExit(f"MiniGPT container did not become ready: {last_error}")
+
+          model = get_json("/api/model")
+          assert model.get("external_llm") is False
+          assert model.get("status") == "ready"
+
+          create = Request(
+              f"{base}/api/conversations",
+              data=b"",
+              method="POST",
+          )
+          with urlopen(create, timeout=10) as response:
+              conversation_id = json.load(response)["id"]
+
+          payload = json.dumps({
+              "content": "Say hello.",
+              "max_new_tokens": 4,
+              "temperature": 0.7,
+              "top_k": 5,
+              "top_p": 0.9,
+          }).encode("utf-8")
+          send = Request(
+              f"{base}/api/conversations/{conversation_id}/messages",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urlopen(send, timeout=90) as response:
+              stream = response.read().decode("utf-8")
+          assert "event: done\\n" in stream, stream
+
+          messages = get_json(f"/api/conversations/{conversation_id}/messages")
+          assert [message["role"] for message in messages] == ["user", "assistant"]
+          print("Container loaded its bundled checkpoint and completed a streamed chat.")
+          PY
+          then
+            docker rm -f minigpt-ci
+          else
+            docker logs minigpt-ci
+            docker rm -f minigpt-ci
+            exit 1
+          fi
