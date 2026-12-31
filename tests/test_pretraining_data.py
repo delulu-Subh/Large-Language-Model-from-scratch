@@ -36,7 +36,7 @@ def configure_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(train, "MANIFEST_FILE", str(manifest))
     monkeypatch.setattr(train, "TOKENIZER_SAMPLE_SIZE", 500)
     monkeypatch.setattr(train, "TOKENIZER_VOCAB_SIZE", 280)
-    monkeypatch.setattr(train, "MAX_DATA_CHARS", 100_000)
+    monkeypatch.setattr(train, "MAX_DATA_CHARS", 200_000)
     monkeypatch.setattr(train, "BLOCK_SIZE", 16)
     monkeypatch.setattr(train, "TRAIN_SPLIT", 0.8)
     monkeypatch.setattr(train, "VAL_SPLIT", 0.1)
@@ -83,6 +83,23 @@ def test_prepare_data_streams_documents_and_writes_three_eos_terminated_splits(
         assert report["splits"][split]["tokens"] == len(expected[split])
         assert report[f"{split}_sha256"] == train._sha256_file(str(path))
         assert path.stat().st_size == len(expected[split]) * 2
+
+
+def test_document_split_is_stable_and_never_assigns_one_id_twice():
+    from pretraining_data import document_split
+
+    assignments = {
+        document_id: document_split(document_id)
+        for document_id in (
+            f"oasst1:conversation-{index}"
+            for index in range(10_000)
+        )
+    }
+    assert set(assignments.values()) == {"train", "val", "test"}
+    assert all(
+        document_split(document_id) == split
+        for document_id, split in assignments.items()
+    )
 
 
 def test_prepare_data_rebuilds_cache_when_source_changes(monkeypatch, tmp_path):
