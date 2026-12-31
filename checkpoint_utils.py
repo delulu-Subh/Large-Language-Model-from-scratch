@@ -211,6 +211,13 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
                 f"{tuple(actual_tensor.shape)}, model expects "
                 f"{tuple(expected_tensor.shape)}"
             )
+        if (
+            (actual_tensor.is_floating_point() or actual_tensor.is_complex())
+            and not bool(torch.isfinite(actual_tensor).all().item())
+        ):
+            raise ValueError(
+                f"Checkpoint model tensor {key!r} contains non-finite values"
+            )
 
     model.load_state_dict(compatible_state, strict=True)
 

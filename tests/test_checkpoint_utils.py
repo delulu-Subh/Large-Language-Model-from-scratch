@@ -315,6 +315,37 @@ def test_model_state_shape_validation_prevents_partial_weight_updates():
         assert torch.equal(tensor, original[name])
 
 
+def test_model_state_validation_rejects_non_finite_weights_without_partial_updates():
+    import pytest
+
+    from checkpoint_utils import load_model_state_dict
+
+    model = GPT(GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    ))
+    original = {
+        name: tensor.detach().clone()
+        for name, tensor in model.state_dict().items()
+    }
+    corrupted = dict(model.state_dict())
+    floating_key = next(
+        name for name, tensor in corrupted.items() if tensor.is_floating_point()
+    )
+    corrupted[floating_key] = corrupted[floating_key].clone()
+    corrupted[floating_key].view(-1)[0] = float("nan")
+
+    with pytest.raises(ValueError, match="contains non-finite values"):
+        load_model_state_dict(model, corrupted)
+
+    for name, tensor in model.state_dict().items():
+        assert torch.equal(tensor, original[name])
+
+
 def test_load_model_state_dict_rejects_non_mapping_input():
     import pytest
 

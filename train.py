@@ -634,6 +634,121 @@ def validate_rng_state(state: dict | None) -> bool:
     return True
 
 
+def validate_optimizer_state(
+    optimizer: torch.optim.Optimizer,
+    state: Mapping[str, Any],
+) -> None:
+    """Validate AdamW checkpoint slots before loading them into live parameters."""
+    if not isinstance(state, Mapping):
+        raise ValueError("Checkpoint optimizer state must be a mapping")
+
+    saved_state = state.get("state")
+    saved_groups = state.get("param_groups")
+    if not isinstance(saved_state, Mapping):
+        raise ValueError("Checkpoint optimizer slots must be a mapping")
+    if not isinstance(saved_groups, list):
+        raise ValueError("Checkpoint optimizer parameter groups must be a list")
+
+    current_groups = optimizer.param_groups
+    if len(saved_groups) != len(current_groups):
+        raise ValueError(
+            "Checkpoint optimizer parameter-group count does not match the current optimizer"
+        )
+
+    parameters_by_id: dict[Any, torch.Tensor] = {}
+    for group_index, (saved_group, current_group) in enumerate(
+        zip(saved_groups, current_groups)
+    ):
+        if not isinstance(saved_group, Mapping):
+            raise ValueError(
+                f"Checkpoint optimizer group {group_index} must be a mapping"
+            )
+        saved_parameters = saved_group.get("params")
+        current_parameters = current_group.get("params")
+        if (
+            not isinstance(saved_parameters, list)
+            or not isinstance(current_parameters, list)
+            or len(saved_parameters) != len(current_parameters)
+        ):
+            raise ValueError(
+                f"Checkpoint optimizer group {group_index} has an incompatible parameter list"
+            )
+
+        for parameter_id, parameter in zip(saved_parameters, current_parameters):
+            if parameter_id in parameters_by_id:
+                raise ValueError("Checkpoint optimizer contains duplicate parameter IDs")
+            if not isinstance(parameter, torch.Tensor):
+                raise ValueError("Current optimizer contains an invalid parameter")
+            parameters_by_id[parameter_id] = parameter
+
+        for name, minimum, strict in (
+            ("lr", 0.0, False),
+            ("weight_decay", 0.0, False),
+            ("eps", 0.0, True),
+        ):
+            value = saved_group.get(name)
+            if value is None:
+                continue
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or (float(value) <= minimum if strict else float(value) < minimum)
+            ):
+                raise ValueError(
+                    f"Checkpoint optimizer {name} must be a finite "
+                    f"{'positive' if strict else 'non-negative'} number"
+                )
+
+        betas = saved_group.get("betas")
+        if betas is not None and (
+            not isinstance(betas, (tuple, list))
+            or len(betas) != 2
+            or any(
+                isinstance(beta, bool)
+                or not isinstance(beta, (int, float))
+                or not math.isfinite(float(beta))
+                or not 0.0 <= float(beta) < 1.0
+                for beta in betas
+            )
+        ):
+            raise ValueError("Checkpoint optimizer betas must be finite values in [0, 1)")
+
+    unknown_ids = set(saved_state) - set(parameters_by_id)
+    if unknown_ids:
+        raise ValueError("Checkpoint optimizer contains state for unknown parameters")
+
+    moment_names = {"exp_avg", "exp_avg_sq", "max_exp_avg_sq"}
+    for parameter_id, parameter_state in saved_state.items():
+        if not isinstance(parameter_state, Mapping):
+            raise ValueError("Checkpoint optimizer parameter state must be a mapping")
+        parameter = parameters_by_id[parameter_id]
+        for name, value in parameter_state.items():
+            if not isinstance(value, torch.Tensor):
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                ):
+                    raise ValueError(
+                        f"Checkpoint optimizer state {name!r} must be a finite number or tensor"
+                    )
+                continue
+
+            if name in moment_names and value.shape != parameter.shape:
+                raise ValueError(
+                    f"Checkpoint optimizer moment {name!r} has an incompatible shape"
+                )
+            if name == "step" and value.numel() != 1:
+                raise ValueError("Checkpoint optimizer step state must be scalar")
+            if (value.is_floating_point() or value.is_complex()) and not bool(
+                torch.isfinite(value).all().item()
+            ):
+                raise ValueError(
+                    f"Checkpoint optimizer state {name!r} contains non-finite values"
+                )
+
+
 def restore_rng_state(state: dict | None) -> bool:
     """Restore saved RNG state. Return False for legacy checkpoints."""
     if not validate_rng_state(state):
@@ -792,6 +907,7 @@ def load_checkpoint(
         raise ValueError("Checkpoint model weights must be a state-dictionary mapping")
     if not isinstance(ckpt.get("optimizer"), Mapping):
         raise ValueError("Checkpoint optimizer state must be a mapping")
+    validate_optimizer_state(optimizer, ckpt["optimizer"])
     validate_rng_state(ckpt.get("rng_state"))
 
     saved_config = resolve_config(ckpt.get("config"))

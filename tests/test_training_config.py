@@ -590,6 +590,57 @@ def test_load_checkpoint_rejects_invalid_metadata_before_state_mutation(
     assert current_numpy[2:] == original_numpy[2:]
 
 
+def test_load_checkpoint_rejects_non_finite_optimizer_state_before_mutating_training_state(
+    tmp_path, monkeypatch, preserve_global_rng_state
+):
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=32,
+        n_layer=1,
+        n_head=2,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    checkpoint_path = tmp_path / "malformed-optimizer.pt"
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text('{"paired": true}', encoding="utf-8")
+    monkeypatch.setattr(train, "CHECKPOINT_PATH", str(checkpoint_path))
+    monkeypatch.setattr(train, "TOKENIZER_FILE", str(tokenizer_path))
+
+    train.save_checkpoint(model, optimizer, step=4, val_loss=1.25)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    checkpoint["model"]["transformer.wpe.weight"] = (
+        checkpoint["model"]["transformer.wpe.weight"] + 1.0
+    )
+    checkpoint["optimizer"]["param_groups"][0]["lr"] = 0.5
+    parameter_id = checkpoint["optimizer"]["param_groups"][0]["params"][0]
+    parameter = optimizer.param_groups[0]["params"][0]
+    checkpoint["optimizer"]["state"][parameter_id] = {
+        "step": torch.tensor(1.0),
+        "exp_avg": torch.full_like(parameter, float("nan")),
+        "exp_avg_sq": torch.zeros_like(parameter),
+    }
+    torch.save(checkpoint, checkpoint_path)
+
+    original_weight = model.transformer["wpe"].weight.detach().clone()
+    optimizer.param_groups[0]["lr"] = 0.01234
+    original_cpu_rng = torch.get_rng_state().clone()
+    original_numpy_rng = np.random.get_state()
+
+    with pytest.raises(ValueError, match="contains non-finite values"):
+        train.load_checkpoint(model, optimizer, "cpu")
+
+    assert torch.equal(model.transformer["wpe"].weight, original_weight)
+    assert optimizer.param_groups[0]["lr"] == 0.01234
+    assert torch.equal(torch.get_rng_state(), original_cpu_rng)
+    current_numpy_rng = np.random.get_state()
+    assert current_numpy_rng[0] == original_numpy_rng[0]
+    assert np.array_equal(current_numpy_rng[1], original_numpy_rng[1])
+    assert current_numpy_rng[2:] == original_numpy_rng[2:]
+
+
 def test_load_checkpoint_rejects_malformed_rng_before_mutating_training_state(
     tmp_path, monkeypatch, preserve_global_rng_state
 ):
