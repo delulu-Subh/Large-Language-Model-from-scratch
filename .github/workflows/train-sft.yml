@@ -23,6 +23,13 @@ on:
       - feat/minigpt-chat-foundation
     paths:
       - ".github/workflows/train-sft.yml"
+      - "evaluate_assistant.py"
+      - "prepare_oasst1.py"
+      - "sft.py"
+      - "chat.py"
+      - "chat_format.py"
+      - "model.py"
+      - "checkpoint_utils.py"
 
 permissions:
   contents: read

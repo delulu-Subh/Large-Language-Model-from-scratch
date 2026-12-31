@@ -117,6 +117,14 @@ def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
     dataset_path = tmp_path / "evaluation.jsonl"
     rows = [
         {
+            "category": "long_input",
+            "messages": [{
+                "role": "user",
+                "content": "Please carefully analyze this long input. " * 300,
+            }],
+            "reference": "A response to a long input.",
+        },
+        {
             "category": "factual",
             "messages": [{"role": "user", "content": "What is the capital of France?"}],
             "reference": "Paris.",
@@ -146,10 +154,16 @@ def test_evaluation_runs_against_a_local_checkpoint(tmp_path):
     assert report["model"]["checkpoint_sha256"] == sha256_file(checkpoint_path)
     assert report["model"]["tokenizer_sha256"] == sha256_file(tokenizer_path)
     assert report["evaluation"]["dataset_sha256"] == sha256_file(dataset_path)
+    assert report["evaluation"]["input_examples"] == 3
     assert report["evaluation"]["examples"] == 2
+    assert report["evaluation"]["skipped_examples"] == 1
+    assert report["evaluation"]["coverage"] == pytest.approx(2 / 3)
     assert report["evaluation"]["decoding"]["strategy"] == "greedy_argmax"
     assert set(report["evaluation"]["by_category"]) == {"factual", "definitions"}
     assert len(report["results"]) == 2
+    assert report["skipped"][0]["index"] == 0
+    assert report["skipped"][0]["category"] == "long_input"
+    assert "context window" in report["skipped"][0]["reason"]
     assert all(
         set(row["scores"]) == {"exact_match", "token_f1", "rouge_l_f1"}
         for row in report["results"]

@@ -228,6 +228,7 @@ def evaluate(
 
     examples = read_evaluation_jsonl(dataset_path)
     results: list[dict[str, Any]] = []
+    skipped_examples: list[dict[str, Any]] = []
     categories: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
     for index, example in enumerate(examples):
@@ -237,9 +238,23 @@ def evaluate(
                 "role": "system",
                 "content": DEFAULT_SYSTEM_PROMPT,
             })
-        context = _trim_history(
-            messages, tokenizer, model.config.block_size, max_new_tokens
-        )
+        try:
+            context = _trim_history(
+                messages, tokenizer, model.config.block_size, max_new_tokens
+            )
+        except ValueError as exc:
+            reason = str(exc)
+            if not (
+                "system instructions and latest user message" in reason
+                or "system instructions and latest user message exceed" in reason
+            ):
+                raise
+            skipped_examples.append({
+                "index": index,
+                "category": example["category"],
+                "reason": reason,
+            })
+            continue
         prediction = generate_reply(
             model,
             tokenizer,
@@ -262,6 +277,12 @@ def evaluate(
         results.append(row)
         categories[example["category"]].append(row)
 
+    if not results:
+        raise ValueError(
+            "No evaluation examples fit the model context window; "
+            "shorten or filter the evaluation prompts."
+        )
+
     return {
         "model": {
             "name": "MiniGPT",
@@ -278,7 +299,10 @@ def evaluate(
         "evaluation": {
             "dataset": str(Path(dataset_path)),
             "dataset_sha256": sha256_file(dataset_path),
+            "input_examples": len(examples),
             "examples": len(results),
+            "skipped_examples": len(skipped_examples),
+            "coverage": len(results) / len(examples),
             "decoding": {
                 "strategy": "greedy_argmax",
                 "temperature": 1.0,
@@ -296,9 +320,11 @@ def evaluate(
             },
         },
         "results": results,
+        "skipped": skipped_examples,
         "metric_limitations": [
             "Exact match is sensitive to wording and formatting.",
             "Token F1 and ROUGE-L measure reference overlap, not factual correctness.",
+            "Prompts that cannot fit the model context are listed as skipped; coverage is reported separately.",
             "Review individual outputs and use separate factuality, safety, and coding tests.",
         ],
     }
