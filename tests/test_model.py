@@ -382,3 +382,44 @@ def test_generate_stops_at_eos_token(monkeypatch):
     assert generated.shape == (1, 3)
     assert generated[0, -1].item() == eos_token_id
 
+
+
+def test_single_batch_overfit_and_finite_gradients(preserve_global_rng_state):
+    torch.manual_seed(42)
+    config = GPTConfig(
+        vocab_size=64,
+        block_size=32,
+        n_layer=2,
+        n_head=4,
+        n_embd=32,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    model.train()
+    inputs = torch.randint(0, 64, (4, 16))
+    targets = torch.roll(inputs, shifts=-1, dims=1)
+    optimizer = model.configure_optimizer(
+        learning_rate=1e-2,
+        weight_decay=0.0,
+    )
+
+    with torch.no_grad():
+        _, initial_loss = model(inputs, targets=targets)
+
+    for _ in range(400):
+        optimizer.zero_grad(set_to_none=True)
+        _, loss = model(inputs, targets=targets)
+        loss.backward()
+        for parameter in model.parameters():
+            if parameter.grad is not None:
+                assert torch.isfinite(parameter.grad).all()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+
+    with torch.no_grad():
+        _, final_loss = model(inputs, targets=targets)
+
+    assert final_loss.item() < initial_loss.item() * 0.1
+    assert model.transformer["wte"].weight is model.lm_head.weight
+
+

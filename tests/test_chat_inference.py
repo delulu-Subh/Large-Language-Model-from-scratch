@@ -29,6 +29,7 @@ class ScriptedModel(nn.Module):
         self.script = list(output.encode("utf-8"))
         self.calls = 0
         self.eval()
+        self.eval()
 
     def forward(self, input_ids):
         token_id = self.script[self.calls] if self.calls < len(self.script) else 0

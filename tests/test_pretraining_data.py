@@ -147,6 +147,34 @@ def test_get_batch_returns_shifted_integer_tensors(monkeypatch, tmp_path):
     assert torch.equal(x[:, 1:], y[:, :-1])
 
 
+
+def test_get_batch_windows_never_cross_document_boundaries(monkeypatch, tmp_path):
+    _source, _tokenizer, train_bin, _val_bin, _manifest = configure_paths(
+        monkeypatch, tmp_path
+    )
+    train.prepare_data()
+    train.clear_batch_cache()
+
+    x, y = train.get_batch("train", "cpu")
+    token_ids = np.fromfile(train_bin, dtype=np.uint16)
+    ranges = np.fromfile(
+        train_bin.with_name("train.bin.idx"), dtype=np.uint64
+    ).reshape(-1, 2)
+    valid_windows = {
+        tuple(
+            token_ids[int(start):int(start + train.BLOCK_SIZE + 1)]
+            .astype(int).tolist()
+        )
+        for start, length in ranges
+        if length >= train.BLOCK_SIZE + 1
+        for start in [start + 0]
+    }
+    for row in range(x.shape[0]):
+        sampled = torch.cat((x[row], y[row, -1:])).tolist()
+        assert tuple(sampled) in valid_windows
+
+
+
 def test_get_batch_rejects_unknown_split():
     with pytest.raises(ValueError, match="split must be"):
         train.get_batch("unknown", "cpu")
