@@ -165,14 +165,24 @@ The report includes overall and category-level exact match, token F1, and
 ROUGE-L F1, plus individual model outputs. These reference-overlap metrics are
 diagnostics, not a substitute for factuality checks or human evaluation.
 
-For a reproducible CPU run on GitHub Actions, the branch also includes the
-**MiniGPT OASST1 SFT** workflow. It prepares the pinned OASST1 train split and
-separate validation references, records a base-checkpoint evaluation, runs
-assistant-only SFT, evaluates the resulting checkpoint on the held-out split,
-and uploads the checkpoint plus reports as a 30-day artifact. The workflow
-defaults to up to 5,000 eligible conversations, 5,000 optimizer steps, and batch size 8; its
-inputs enforce conservative upper bounds to protect the runner. This produces
-an experimental checkpoint, not a claim of production assistant quality.
+For a reproducible CPU experiment on GitHub Actions, the branch includes
+the **MiniGPT OASST1 SFT** workflow. It pins the OpenAssistant OASST1 revision,
+creates a reviewed English pretraining corpus and separate held-out validation
+references, evaluates the bundled baseline, pretrains the `small` architecture
+(6 layers, 6 heads, 384-dimensional embeddings, 512-token context), evaluates
+that pretrained checkpoint, then runs assistant-only SFT and evaluates the
+result on the separate validation split. The workflow uploads both model
+checkpoints, data provenance reports, and evaluation reports as a 30-day
+artifact.
+
+The default CPU experiment uses up to 50,000 reviewed source messages for
+pretraining, up to 5,000 eligible complete conversations for SFT, 5,000
+pretraining steps with batch size 2, and 5,000 SFT steps with batch size 4.
+Actual eligible message/conversation counts are recorded in the preparation
+reports. The inputs enforce conservative upper bounds for GitHub-hosted
+runners. This is a small research experiment, not a claim of production
+assistant quality. Review the held-out outputs and failure cases before
+treating the checkpoint as a useful assistant.
 
 ## Run the local web application
 
