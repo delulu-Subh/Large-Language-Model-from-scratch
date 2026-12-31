@@ -119,9 +119,10 @@ class PathConfig:
     Change these if you want to store files in different locations.
     """
     data_dir       : str = "data"              # folder for raw + tokenized data
-    raw_text       : str = "data/input.txt"    # training corpus
-    train_bin      : str = "data/train.bin"    # tokenized training data
-    val_bin        : str = "data/val.bin"      # tokenized validation data
+    raw_text       : str = "data/input.jsonl"  # one complete document per JSONL record
+    train_bin      : str = "data/train.bin"    # tokenized training documents
+    val_bin        : str = "data/val.bin"      # tokenized validation documents
+    test_bin       : str = "data/test.bin"     # independent held-out test documents
     tokenizer      : str = "tokenizer.json"    # saved tokenizer vocabulary
     checkpoint     : str = "checkpoint.pt"     # saved model weights
     log_file       : str = "train_log.txt"     # optional training log (can be "")
@@ -209,6 +210,7 @@ class Config:
             "raw_text",
             "train_bin",
             "val_bin",
+            "test_bin",
             "tokenizer",
             "checkpoint",
             "log_file",
@@ -228,6 +230,7 @@ class Config:
             "tokenizer": self.paths.tokenizer,
             "train_bin": self.paths.train_bin,
             "val_bin": self.paths.val_bin,
+            "test_bin": self.paths.test_bin,
             "checkpoint": self.paths.checkpoint,
         }
         resolved_paths: dict[str, str] = {}
@@ -279,6 +282,9 @@ class Config:
             ),
             "val_cache_staging": os.path.normcase(
                 str(Path(f"{self.paths.val_bin}.tmp").expanduser().resolve())
+            ),
+            "test_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.test_bin}.tmp").expanduser().resolve())
             ),
             "manifest_staging": os.path.normcase(
                 str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json.tmp").resolve())
@@ -695,9 +701,10 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     # Paths
     if args.data_dir   is not None:
         cfg.paths.data_dir   = args.data_dir
-        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.txt")
+        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.jsonl")
         cfg.paths.train_bin  = os.path.join(args.data_dir, "train.bin")
         cfg.paths.val_bin    = os.path.join(args.data_dir, "val.bin")
+        cfg.paths.test_bin   = os.path.join(args.data_dir, "test.bin")
     if args.checkpoint is not None: cfg.paths.checkpoint = args.checkpoint
     if args.tokenizer  is not None: cfg.paths.tokenizer  = args.tokenizer
 
