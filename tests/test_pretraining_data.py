@@ -285,11 +285,21 @@ def test_one_step_pretraining_creates_a_loadable_checkpoint(monkeypatch, tmp_pat
 def test_capture_and_restore_mps_rng_state(monkeypatch):
     from types import SimpleNamespace
 
-    expected_state = torch.tensor([1, 3, 5, 7], dtype=torch.uint8)
+    original_state = torch.tensor([11, 12, 13, 14], dtype=torch.uint8)
+    checkpoint_state = torch.tensor([1, 3, 5, 7], dtype=torch.uint8)
+    backend_state = {"value": original_state.clone()}
     restored_states = []
+
+    def get_rng_state():
+        return backend_state["value"].clone()
+
+    def set_rng_state(state):
+        backend_state["value"] = state.clone()
+        restored_states.append(state.clone())
+
     fake_mps = SimpleNamespace(
-        get_rng_state=lambda: expected_state.clone(),
-        set_rng_state=lambda state: restored_states.append(state.clone()),
+        get_rng_state=get_rng_state,
+        set_rng_state=set_rng_state,
     )
     monkeypatch.setattr(torch, "mps", fake_mps, raising=False)
 
@@ -305,11 +315,15 @@ def test_capture_and_restore_mps_rng_state(monkeypatch):
         monkeypatch.setattr(backend_settings, "is_available", lambda: True)
 
     captured = train.capture_rng_state()
-    assert torch.equal(captured["torch_mps"], expected_state)
+    assert torch.equal(captured["torch_mps"], original_state)
+    captured["torch_mps"] = checkpoint_state.clone()
 
     assert train.restore_rng_state(captured) is True
-    assert len(restored_states) == 1
-    assert torch.equal(restored_states[0], expected_state)
+    assert len(restored_states) == 3
+    assert torch.equal(restored_states[0], checkpoint_state)
+    assert torch.equal(restored_states[1], original_state)
+    assert torch.equal(restored_states[2], checkpoint_state)
+    assert torch.equal(backend_state["value"], checkpoint_state)
 
 
 def test_mps_rng_state_is_portable_to_cpu_only_runtime(monkeypatch):
