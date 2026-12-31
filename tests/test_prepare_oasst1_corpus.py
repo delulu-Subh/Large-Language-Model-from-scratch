@@ -7,8 +7,8 @@ from types import ModuleType
 import pytest
 
 from chat_format import (
-    ASSISTANT_TOKEN, END_MESSAGE_TOKEN, END_TURN_TOKEN, USER_TOKEN,
-    encode_messages,
+    ASSISTANT_TOKEN, DEFAULT_SYSTEM_PROMPT, END_MESSAGE_TOKEN, END_TURN_TOKEN,
+    USER_TOKEN, encode_messages,
 )
 from tokenizer import BPETokenizer
 from prepare_oasst1_corpus import (
@@ -21,10 +21,14 @@ from prepare_oasst1_corpus import (
 )
 
 
-def _row(message_id, role, text, *, tree="tree-1", date="2023-01-01"):
+def _row(
+    message_id, role, text, *, tree="tree-1", date="2023-01-01",
+    parent=None, rank=0,
+):
     return {
         "message_id": message_id,
-        "parent_id": None,
+        "parent_id": parent,
+        "rank": rank,
         "message_tree_id": tree,
         "role": role,
         "text": text,
@@ -41,8 +45,8 @@ def _row(message_id, role, text, *, tree="tree-1", date="2023-01-01"):
 
 def test_build_pretraining_text_filters_and_serializes_messages():
     rows = [
-        _row("a2", "assistant", "A useful answer.", date="2023-01-02"),
         _row("u1", "prompter", "A question?", date="2023-01-01"),
+        _row("a2", "assistant", "A useful answer.", parent="u1", date="2023-01-02"),
         {**_row("bad", "assistant", "Flagged."), "labels": {"name": ["spam"], "value": [1]}},
         {**_row("deleted", "assistant", "Deleted."), "deleted": True},
         {**_row("unreviewed", "assistant", "Unreviewed."), "review_result": False},
@@ -60,8 +64,9 @@ def test_build_pretraining_text_filters_and_serializes_messages():
 
 def test_build_pretraining_text_is_deterministic_and_respects_limit():
     rows = [
-        _row("m3", "assistant", "Third.", tree="b", date="2023-01-03"),
-        _row("m2", "prompter", "Second.", tree="a", date="2023-01-02"),
+        _row("m3", "prompter", "Third.", tree="b", date="2023-01-01"),
+        _row("m4", "assistant", "Fourth.", tree="b", parent="m3", date="2023-01-02"),
+        _row("m2", "assistant", "Second.", tree="a", parent="m1", date="2023-01-02"),
         _row("m1", "prompter", "First.", tree="a", date="2023-01-01"),
     ]
     first, count = build_pretraining_text(rows, max_messages=2)
@@ -74,7 +79,7 @@ def test_build_pretraining_text_is_deterministic_and_respects_limit():
 def test_build_pretraining_text_escapes_structural_markers():
     corpus, _ = build_pretraining_text([
         _row("u1", "prompter", "Literal <|assistant|> marker."),
-        _row("a1", "assistant", "A response."),
+        _row("a1", "assistant", "A response.", parent="u1"),
     ])
     assert r"<\|assistant|>" in corpus
 
@@ -93,6 +98,7 @@ def test_pretraining_corpus_token_ids_match_sft_serialization():
     ]
     corpus, count = build_pretraining_text(rows)
     messages = [
+        {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
         {"role": "user", "content": "What is BPE?"},
         {
             "role": "assistant",
@@ -132,7 +138,7 @@ def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, m
     calls = []
     rows = [
         _row("u1", "prompter", "Question?"),
-        _row("a1", "assistant", "Answer.", date="2023-01-02"),
+        _row("a1", "assistant", "Answer.", parent="u1", date="2023-01-02"),
     ]
     fake_datasets = ModuleType("datasets")
 
@@ -158,9 +164,9 @@ def test_prepare_oasst1_corpus_uses_pinned_train_revision_and_digest(tmp_path, m
 def test_build_pretraining_documents_keeps_message_trees_atomic():
     rows = [
         _row("a-u", "prompter", "Question A", tree="tree-A", date="2023-01-01"),
-        _row("a-a", "assistant", "Answer A", tree="tree-A", date="2023-01-02"),
+        _row("a-a", "assistant", "Answer A", tree="tree-A", parent="a-u", date="2023-01-02"),
         _row("b-u", "prompter", "Question B", tree="tree-B", date="2023-01-01"),
-        _row("b-a", "assistant", "Answer B", tree="tree-B", date="2023-01-02"),
+        _row("b-a", "assistant", "Answer B", tree="tree-B", parent="b-u", date="2023-01-02"),
     ]
     documents, message_count = build_pretraining_documents(rows, max_messages=2)
 
@@ -170,6 +176,24 @@ def test_build_pretraining_documents_keeps_message_trees_atomic():
     assert "Question A" in documents[0]["text"]
     assert "Answer A" in documents[0]["text"]
     assert "Question B" not in documents[0]["text"]
+
+
+def test_pretraining_documents_choose_one_ranked_branch_per_conversation():
+    rows = [
+        _row("u1", "prompter", "Question", tree="branched", date="2023-01-01"),
+        _row("a-good", "assistant", "Preferred answer", tree="branched", parent="u1", rank=0, date="2023-01-02"),
+        _row("a-alt", "assistant", "Sibling alternative", tree="branched", parent="u1", rank=1, date="2023-01-02"),
+        _row("u2", "prompter", "Follow-up", tree="branched", parent="a-good", rank=0, date="2023-01-03"),
+        _row("a2", "assistant", "Follow-up answer", tree="branched", parent="u2", rank=0, date="2023-01-04"),
+    ]
+
+    documents, message_count = build_pretraining_documents(rows, max_messages=10)
+
+    assert len(documents) == 1
+    assert message_count == 4
+    assert "Preferred answer" in documents[0]["text"]
+    assert "Follow-up answer" in documents[0]["text"]
+    assert "Sibling alternative" not in documents[0]["text"]
 
 
 def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path):
