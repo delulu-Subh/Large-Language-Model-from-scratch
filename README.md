@@ -165,6 +165,17 @@ The report includes overall and category-level exact match, token F1, and
 ROUGE-L F1, plus individual model outputs. These reference-overlap metrics are
 diagnostics, not a substitute for factuality checks or human evaluation.
 
+Measure lexical repetition and phrase-loop behavior separately:
+
+    python scripts/quality_diagnostics.py artifacts/sft-evaluation-report.json --output artifacts/repetition-diagnostics.json
+
+The diagnostic reports per-example unique-token ratio, distinct n-gram ratio,
+repeated n-gram rate, maximum n-gram frequency, and heuristic repetition flags.
+Its default is a word-level 3-gram audit with a 0.35 repeated-occurrence
+threshold. Short answers are handled separately when too few tokens exist to
+form an n-gram. The flags are diagnostic heuristics, not an automatic model
+quality pass/fail decision.
+
 For a reproducible CPU experiment on GitHub Actions, the branch includes
 the **MiniGPT OASST1 SFT** workflow. It pins the OpenAssistant OASST1 revision,
 creates a reviewed English pretraining corpus and separate held-out validation
