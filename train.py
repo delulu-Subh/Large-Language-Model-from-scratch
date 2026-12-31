@@ -875,7 +875,9 @@ def load_checkpoint(
     optimizer: torch.optim.Optimizer,
     device: str,
 ) -> tuple[int, float]:
-    ckpt = read_checkpoint(CHECKPOINT_PATH, device)
+    # Stage serialized tensors on CPU; model and optimizer loaders copy only
+    # the state they need to the selected device after validation.
+    ckpt = read_checkpoint(CHECKPOINT_PATH, "cpu")
     if not isinstance(ckpt, Mapping):
         raise ValueError("Checkpoint must contain a mapping")
 

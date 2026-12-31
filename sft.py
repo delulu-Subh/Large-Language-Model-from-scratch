@@ -402,7 +402,10 @@ def train(args: argparse.Namespace) -> None:
             else "cpu"
         )
     )
-    base_model, base_checkpoint = load_model_checkpoint(args.checkpoint, device)
+    # Validate the base artifact on CPU. For resume runs this temporary model
+    # is discarded before the fine-tuned model/optimizer are restored.
+    base_model, base_checkpoint = load_model_checkpoint(args.checkpoint, "cpu")
+    base_model_config = asdict(base_model.config)
     tokenizer = BPETokenizer.load(args.tokenizer)
     base_tokenizer_verified = validate_tokenizer_checkpoint(
         args.tokenizer, base_checkpoint
@@ -447,7 +450,10 @@ def train(args: argparse.Namespace) -> None:
     best_val_loss = float("inf")
 
     if args.resume:
-        model, resume_checkpoint = load_model_checkpoint(output, device)
+        del base_model, base_checkpoint
+        model, resume_checkpoint = load_model_checkpoint(
+            output, device, include_training_state=True
+        )
         saved_training = resume_checkpoint.get("training")
         if not isinstance(saved_training, Mapping) or (
             saved_training.get("method") != "assistant_only_sft"
@@ -455,7 +461,7 @@ def train(args: argparse.Namespace) -> None:
             raise ValueError(
                 "Resume file is not an assistant-only SFT checkpoint"
             )
-        if asdict(model.config) != asdict(base_model.config):
+        if asdict(model.config) != base_model_config:
             raise ValueError(
                 "SFT resume checkpoint architecture does not match the base checkpoint"
             )
@@ -527,9 +533,12 @@ def train(args: argparse.Namespace) -> None:
         validate_optimizer_state(optimizer, optimizer_state)
         optimizer.load_state_dict(optimizer_state)
         restore_sft_rng_state(rng_state, device)
+        # Optimizer tensors have now been transferred to the model device.
+        # Do not retain another CPU copy of the serialized training state.
+        del resume_checkpoint, optimizer_state, rng_state
         print(f"Resuming assistant-only SFT from step {start_step}")
     else:
-        model = base_model
+        model = base_model.to(device)
         optimizer = model.configure_optimizer(
             learning_rate=args.learning_rate,
             weight_decay=args.weight_decay,

@@ -361,3 +361,59 @@ def test_load_model_state_dict_rejects_non_mapping_input():
 
     with pytest.raises(TypeError, match="state-dictionary mapping"):
         load_model_state_dict(model, [])
+
+def test_model_checkpoint_metadata_excludes_large_tensor_payloads_by_default(tmp_path):
+    config = GPTConfig(
+        vocab_size=256,
+        block_size=32,
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    optimizer = model.configure_optimizer(learning_rate=1e-3)
+    path = tmp_path / "checkpoint-with-training-state.pt"
+    torch.save({
+        "model": model.state_dict(),
+        "config": {
+            "vocab_size": config.vocab_size,
+            "block_size": config.block_size,
+            "n_layer": config.n_layer,
+            "n_head": config.n_head,
+            "n_embd": config.n_embd,
+            "dropout": config.dropout,
+            "bias": config.bias,
+        },
+        "step": 7,
+        "val_loss": 1.25,
+        "optimizer": optimizer.state_dict(),
+        "rng_state": {
+            "torch_cpu": torch.get_rng_state(),
+            "torch_cuda": [],
+            "torch_mps": None,
+        },
+        "training": {"method": "assistant_only_sft"},
+    }, path)
+
+    loaded, metadata = load_model_checkpoint(path, "cpu")
+    assert loaded.config == config
+    assert metadata["step"] == 7
+    assert metadata["training"]["method"] == "assistant_only_sft"
+    assert "model" not in metadata
+    assert "optimizer" not in metadata
+    assert "rng_state" not in metadata
+
+    _resumed, resume_metadata = load_model_checkpoint(
+        path, "cpu", include_training_state=True
+    )
+    assert "model" not in resume_metadata
+    assert isinstance(resume_metadata["optimizer"], dict)
+    assert isinstance(resume_metadata["rng_state"], dict)
+    assert all(
+        tensor.device.type == "cpu"
+        for state in resume_metadata["optimizer"]["state"].values()
+        for tensor in state.values()
+        if isinstance(tensor, torch.Tensor)
+    )
+

@@ -223,17 +223,36 @@ def load_model_state_dict(model: GPT, state_dict: dict[str, Any]) -> None:
 
 
 def load_model_checkpoint(
-    path: str | Path, device: str | torch.device
+    path: str | Path,
+    device: str | torch.device,
+    *,
+    include_training_state: bool = False,
 ) -> tuple[GPT, dict[str, Any]]:
-    """Reconstruct a GPT model and load its weights from a checkpoint."""
-    checkpoint = read_checkpoint(path, device)
+    """Load model weights via CPU staging and return lightweight metadata.
+
+    The returned metadata omits the raw model state unconditionally. Optimizer
+    and RNG payloads are included only for explicit training-resume callers.
+    This prevents inference/evaluation runtimes from retaining a second copy of
+    the checkpoint tensors after the model has been loaded.
+    """
+    checkpoint = read_checkpoint(path, "cpu")
     if not isinstance(checkpoint, dict) or "model" not in checkpoint:
         raise ValueError("Checkpoint is missing its 'model' state dictionary")
     if not isinstance(checkpoint["model"], Mapping):
         raise ValueError("Checkpoint 'model' entry must be a state-dictionary mapping")
 
     config = resolve_config(checkpoint.get("config"))
-    model = GPT(config).to(device)
+    model = GPT(config)
     load_model_state_dict(model, checkpoint["model"])
+    model.to(device)
     model.eval()
-    return model, checkpoint
+
+    training_payload_keys = {"optimizer", "rng_state"}
+    metadata = {
+        key: value
+        for key, value in checkpoint.items()
+        if key != "model" and (
+            include_training_state or key not in training_payload_keys
+        )
+    }
+    return model, metadata
