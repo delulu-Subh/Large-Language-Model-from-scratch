@@ -57,7 +57,7 @@ permissions:
 
 concurrency:
   group: minigpt-oasst1-sft-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   train-and-evaluate:
@@ -149,7 +149,7 @@ jobs:
             --device cpu \
             --max-new-tokens 64
 
-      - name: Pretrain the 10M-parameter small model on reviewed OASST1 messages
+      - name: Pretrain the 14M-parameter small model on ranked OASST1 conversations
         run: |
           python train.py \
             --preset small \
@@ -250,4 +250,5 @@ jobs:
             artifacts/*preparation.json
             artifacts/metric-comparison.json
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 30
