@@ -680,6 +680,12 @@ def test_legacy_checkpoint_without_rng_state_is_recognized():
     assert train.restore_rng_state({}) is False
 
 
+@pytest.mark.parametrize("invalid_state", [[], 0, False, ""])
+def test_restore_rng_state_rejects_non_mapping_payloads(invalid_state):
+    with pytest.raises(ValueError, match="Checkpoint RNG state must be a dictionary"):
+        train.restore_rng_state(invalid_state)
+
+
 
 def test_pretraining_checkpoint_resume_restores_numpy_and_torch_rng(tmp_path, monkeypatch, preserve_global_rng_state):
     import numpy as np

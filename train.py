@@ -541,10 +541,14 @@ def capture_rng_state() -> dict:
 
 def validate_rng_state(state: dict | None) -> bool:
     """Validate serialized RNG metadata without mutating process generators."""
-    if not state:
+    if state is None:
         return False
     if not isinstance(state, Mapping):
         raise ValueError("Checkpoint RNG state must be a dictionary")
+    if not state:
+        # Empty mappings are accepted for compatibility with early checkpoints
+        # that represented the absence of serialized RNG state this way.
+        return False
 
     numpy_state = state.get("numpy")
     if numpy_state is not None:
@@ -554,7 +558,7 @@ def validate_rng_state(state: dict | None) -> bool:
             cached_gaussian = float(numpy_state["cached_gaussian"])
             if not math.isfinite(cached_gaussian):
                 raise ValueError("cached Gaussian value must be finite")
-            validation_rng = np.random.RandomState()
+            validation_rng = np.random.RandomState(0)
             validation_rng.set_state((
                 numpy_state["bit_generator"],
                 np.asarray(numpy_state["keys"], dtype=np.uint32),
@@ -636,7 +640,7 @@ def restore_rng_state(state: dict | None) -> bool:
         return False
 
     numpy_state = state.get("numpy")
-    if isinstance(numpy_state, dict):
+    if isinstance(numpy_state, Mapping):
         np.random.set_state((
             numpy_state["bit_generator"],
             np.asarray(numpy_state["keys"], dtype=np.uint32),
