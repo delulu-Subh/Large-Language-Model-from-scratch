@@ -45,7 +45,7 @@ delimiters.
 
 ## Requirements
 
-Python 3.10+ and PyTorch 2.4+ are required. Install the Python dependencies:
+Python 3.11+ and PyTorch 2.4+ are required. Install the Python dependencies:
 
     python -m pip install -r requirements.txt
 
