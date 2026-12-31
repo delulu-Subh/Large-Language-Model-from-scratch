@@ -40,17 +40,48 @@ jobs:
           mkdir -p artifacts
           deadline=$((SECONDS + 22200))
           while (( SECONDS < deadline )); do
-            info=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-sft.yml/runs?branch=feat/minigpt-chat-foundation&per_page=10" \
-              --jq '[.workflow_runs[] | select(.head_branch == "feat/minigpt-chat-foundation")] | sort_by(.created_at) | last | [.id, .run_number, .status, (.conclusion // "")] | @tsv')
-            if [[ -z "$info" ]]; then
+            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-sft.yml/runs?branch=feat/minigpt-chat-foundation&per_page=20" \
+              --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | [.id, .run_number, .status, (.conclusion // "")] | @tsv')
+            if [[ -z "$runs" ]]; then
               echo "No OASST1 SFT run was found."
               exit 1
             fi
-            read -r run_id run_number status conclusion <<< "$info"
-            echo "Latest SFT run: $run_id (run $run_number), status=$status, conclusion=$conclusion"
-            if [[ "$status" == "completed" ]]; then
-              if [[ "$conclusion" != "success" ]]; then
-                echo "Latest SFT run did not succeed."
+
+            # Ignore workflow runs whose training job was skipped. This can
+            # happen when workflow files change without the [run-sft] marker.
+            # Prefer the newest run that actually executed train-and-evaluate.
+            selected=""
+            while IFS=$'\t' read -r candidate_id candidate_number candidate_status candidate_conclusion; do
+              [[ -n "$candidate_id" ]] || continue
+              job_info=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${candidate_id}/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "train-and-evaluate")][0] | if . == null then ["", ""] else [.status // "", (.conclusion // "")] end | @tsv')
+              read -r candidate_job_status candidate_job_conclusion <<< "$job_info"
+              if [[ -z "$candidate_job_status" || "$candidate_job_conclusion" == "skipped" ]]; then
+                continue
+              fi
+              selected=$(printf '%s\t%s\t%s\t%s\t%s\t%s' \
+                "$candidate_id" "$candidate_number" "$candidate_status" \
+                "$candidate_conclusion" "$candidate_job_status" "$candidate_job_conclusion")
+              break
+            done <<< "$runs"
+
+            if [[ -z "$selected" ]]; then
+              echo "No SFT workflow run has executed the training job."
+              exit 1
+            fi
+            IFS=$'\t' read -r run_id run_number status conclusion job_status job_conclusion <<< "$selected"
+            echo "Latest executed SFT run: $run_id (run $run_number), workflow=$status/$conclusion, training_job=$job_status/$job_conclusion"
+
+            if [[ "$job_status" == "completed" ]]; then
+              if [[ "$job_conclusion" != "success" || "$conclusion" != "success" ]]; then
+                echo "Latest executed SFT training job did not succeed."
+                exit 1
+              fi
+              artifact_present=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" \
+                --jq --arg expected_name "minigpt-oasst1-sft-${run_number}" \
+                'any(.artifacts[]; .name == $expected_name and .expired == false)')
+              if [[ "$artifact_present" != "true" ]]; then
+                echo "The successful SFT run did not publish its expected checkpoint artifact."
                 exit 1
               fi
               gh run download "$run_id" \
