@@ -59,14 +59,23 @@ def _validate_generation_settings(
     max_tokens: int,
     temperature: float,
     top_k: int | None,
+    vocab_size: int | None = None,
 ) -> None:
     """Reject invalid sampling settings before model inference starts."""
-    if max_tokens < 1:
-        raise ValueError("max_tokens must be positive")
-    if not math.isfinite(temperature) or temperature < 0:
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+        raise ValueError("max_tokens must be a positive integer")
+    if isinstance(temperature, bool) or not math.isfinite(temperature) or temperature < 0:
         raise ValueError("temperature must be finite and non-negative")
-    if top_k is not None and top_k < 0:
-        raise ValueError("top_k must be zero (disabled) or positive")
+    if top_k is not None and (
+        isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 0
+    ):
+        raise ValueError("top_k must be zero (disabled) or a positive integer")
+    if (
+        vocab_size is not None
+        and top_k not in (None, 0)
+        and top_k > vocab_size
+    ):
+        raise ValueError("top_k cannot exceed the tokenizer vocabulary size")
 
 
 # ===========================================================================
@@ -197,7 +206,9 @@ def generate_text(
     """
     device = next(model.parameters()).device
 
-    _validate_generation_settings(max_tokens, temperature, top_k)
+    _validate_generation_settings(
+        max_tokens, temperature, top_k, vocab_size=len(tokenizer)
+    )
 
     # ── Encode the prompt ─────────────────────────────────────────────
     idx = encode_prompt(prompt, tokenizer, str(device))
@@ -218,6 +229,7 @@ def generate_text(
             max_new_tokens = max_tokens,
             temperature    = temperature,
             top_k          = top_k,
+            eos_token_id   = getattr(tokenizer, "eos_token_id", None),
         )
 
     # ── Decode all token IDs back to a string ─────────────────────────
@@ -254,7 +266,13 @@ def generate_streaming(
     """
     from torch.nn import functional as F
 
-    _validate_generation_settings(max_tokens, temperature, top_k)
+    _validate_generation_settings(
+        max_tokens, temperature, top_k, vocab_size=len(tokenizer)
+    )
+    if model.training:
+        raise RuntimeError(
+            "Streaming generation requires model.eval() so dropout is disabled."
+        )
 
     device = next(model.parameters()).device
     idx    = encode_prompt(prompt, tokenizer, str(device))
@@ -280,10 +298,12 @@ def generate_streaming(
                 # Apply temperature and optional top-k filtering.
                 logits = logits / temperature
                 if top_k:
-                    top_values, _ = torch.topk(
-                        logits, min(top_k, logits.size(-1))
-                    )
-                    logits[logits < top_values[:, [-1]]] = float("-inf")
+                    top_indices = torch.topk(
+                        logits, k=top_k, dim=-1
+                    ).indices
+                    keep = torch.zeros_like(logits, dtype=torch.bool)
+                    keep.scatter_(dim=-1, index=top_indices, value=True)
+                    logits = logits.masked_fill(~keep, float("-inf"))
 
                 probabilities = F.softmax(logits, dim=-1)
                 next_token = torch.multinomial(
@@ -292,6 +312,8 @@ def generate_streaming(
 
             # Decode just this one token and print it immediately
             token_id = int(next_token.item())
+            if token_id == getattr(tokenizer, "eos_token_id", None):
+                break
             token_bytes = tokenizer.vocab[token_id]
             token_str = text_decoder.decode(token_bytes, final=False)
             if token_str:
