@@ -79,8 +79,22 @@ hardware. It loads the checkpoint on CPU and does not start training.
 
 ## Pretrain a model from scratch
 
-Place a UTF-8 text corpus at data/input.txt, then run the CPU-friendly smoke
-profile:
+Pretraining input is JSON Lines: each line is one complete document
+with a stable string `id` and non-empty `text`. Generate Wikipedia article
+documents with the optional dataset dependency:
+
+    python -m pip install -r requirements-data.txt
+    python download_data.py
+
+The pinned OASST1 workflow also writes one conversation tree per JSONL record.
+The loader assigns documents deterministically to 80% training, 10% validation,
+and 10% independent test partitions using the SHA-256 document-ID split rule.
+The tokenizer is fitted on training documents only. A reserved
+`<|endoftext|>` token is appended to every encoded document and generation stops
+when that token is emitted. Token files are memory-mapped; preprocessing never
+builds a Python list containing the full tokenized corpus.
+
+Run the CPU-friendly smoke profile:
 
     python train.py --preset nano --max_iters 2000 --device cpu
 
@@ -91,15 +105,22 @@ RAM/VRAM:
 
     python train.py --preset small --device cuda
 
+The final training report includes an independent test loss. The test split is
+not sampled by the optimizer or validation checkpoint selection. Plain-text
+`input.txt` corpora from earlier versions must be converted to JSONL documents
+before using this pipeline; each source document needs a stable ID.
+
 Architecture and training settings can be overridden independently, for
 example:
 
     python train.py --n_layer 4 --n_head 4 --n_embd 128 --block_size 512 --batch_size 8 --max_iters 10000
 
-Use --data_dir to choose the raw and tokenized data directory, and --checkpoint
-and --tokenizer to choose artifact paths. Existing tokenizers must match the
-requested vocabulary size; choose a new tokenizer path when intentionally
-training a different vocabulary. Resume only with the same model architecture:
+Use --data_dir to choose the JSONL source and token-cache directory, and
+--checkpoint and --tokenizer to choose artifact paths. Existing tokenizers must
+match the requested byte-BPE vocabulary size; the reserved EOS token is counted
+in the model vocabulary automatically. Choose a new tokenizer path when
+intentionally training a different vocabulary. Resume only with the same model
+architecture, tokenizer fingerprint, and training configuration:
 
     python train.py --resume --preset nano --device cpu
 
