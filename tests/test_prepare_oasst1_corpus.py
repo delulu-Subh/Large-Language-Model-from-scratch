@@ -172,7 +172,7 @@ def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path)
 
     output = tmp_path / "input.jsonl"
     docs = [
-        {"id": "doc-1", "text": "hello\\nworld 東京"},
+        {"id": "doc-1", "text": "hello\nworld 東京"},
         {"id": "doc-2", "text": "second document"},
     ]
     path = write_documents_jsonl_atomic(docs, output)
@@ -182,7 +182,7 @@ def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path)
 
 def test_write_documents_jsonl_rejects_duplicate_ids_without_replacing_existing(tmp_path):
     output = tmp_path / "input.jsonl"
-    output.write_text('{"id":"previous","text":"known good"}\\n', encoding="utf-8")
+    output.write_text('{"id":"previous","text":"known good"}\n', encoding="utf-8")
 
     with pytest.raises(ValueError, match="Duplicate pretraining document id"):
         write_documents_jsonl_atomic(
@@ -193,4 +193,4 @@ def test_write_documents_jsonl_rejects_duplicate_ids_without_replacing_existing(
             output,
         )
 
-    assert output.read_text(encoding="utf-8") == '{"id":"previous","text":"known good"}\\n'
+    assert output.read_text(encoding="utf-8") == '{"id":"previous","text":"known good"}\n'
