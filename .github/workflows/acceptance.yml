@@ -6,7 +6,9 @@ on:
       - feat/minigpt-chat-foundation
     paths:
       - ".github/workflows/acceptance.yml"
+      - ".github/workflows/train-sft.yml"
       - "scripts/browser_acceptance.py"
+      - "prepare_oasst1_corpus.py"
       - "Dockerfile"
       - "api/**"
       - "chat.py"
