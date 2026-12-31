@@ -68,7 +68,7 @@ def test_build_pretraining_text_escapes_structural_markers():
         _row("u1", "prompter", "Literal <|assistant|> marker."),
         _row("a1", "assistant", "A response."),
     ])
-    assert r"<\\|assistant|>" in corpus
+    assert r"<\|assistant|>" in corpus
 
 
 def test_build_pretraining_text_rejects_duplicate_ids_and_small_input():
