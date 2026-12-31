@@ -132,7 +132,8 @@ jobs:
           )
           with urlopen(send, timeout=90) as response:
               stream = response.read().decode("utf-8")
-          assert "event: done\\n" in stream, stream
+          assert "event: done" in stream, stream
+          assert "event: error" not in stream, stream
 
           messages = get_json(f"/api/conversations/{conversation_id}/messages")
           assert [message["role"] for message in messages] == ["user", "assistant"]
