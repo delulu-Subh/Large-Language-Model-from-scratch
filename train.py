@@ -238,6 +238,8 @@ def prepare_data() -> int:
             DATA_FILE,
             max_chars=TOKENIZER_SAMPLE_SIZE,
             max_data_chars=MAX_DATA_CHARS,
+            train_fraction=TRAIN_SPLIT,
+            validation_fraction=VAL_SPLIT,
         )
         print(
             f"Training tokenizer on training-only sample "
@@ -263,6 +265,8 @@ def prepare_data() -> int:
         tok.save(TOKENIZER_FILE)
 
     vocab_size = len(tok)
+    if ACTIVE_CONFIG is not None:
+        ACTIVE_CONFIG["model"]["vocab_size"] = vocab_size
     if vocab_size > np.iinfo(np.uint16).max + 1:
         raise ValueError(
             f"Vocabulary size {vocab_size} exceeds uint16 token storage capacity"
@@ -319,6 +323,8 @@ def prepare_data() -> int:
         eos_token_id=eos_token_id,
         block_size=BLOCK_SIZE,
         max_data_chars=MAX_DATA_CHARS,
+        train_fraction=TRAIN_SPLIT,
+        validation_fraction=VAL_SPLIT,
     )
     manifest = {"signature": signature, **split_stats}
     for split, path in token_paths.items():
@@ -1114,7 +1120,6 @@ def train(resume: bool = False) -> None:
     # there is no matching evaluation at the next step, so retain post-eval RNG.
     final_evaluation_rng_state = capture_rng_state()
     losses = estimate_loss(model, DEVICE)
-    test_loss = estimate_test_loss(model, DEVICE)
     final_checkpoint_rng_state = (
         final_evaluation_rng_state
         if (
@@ -1123,6 +1128,9 @@ def train(resume: bool = False) -> None:
         )
         else capture_rng_state()
     )
+    # The held-out test evaluation is deliberately outside the persisted
+    # training RNG stream; it must not alter an exact-resume checkpoint.
+    test_loss = estimate_test_loss(model, DEVICE)
 
     print("\nTraining complete.")
     print(
@@ -1153,12 +1161,12 @@ if __name__ == "__main__":
     apply_config(config, device=args.device)
 
     if not os.path.exists(DATA_FILE):
-        print(f"ERROR: Training data not found at '{DATA_FILE}'")
-        print("Create the file with some text and re-run.")
+        print(f"ERROR: JSONL training documents not found at '{DATA_FILE}'")
+        print("Create one JSONL record per document with stable 'id' and 'text' fields.")
         print()
         print("Example:")
-        print("  mkdir data")
-        print("  python -c \"import urllib.request; urllib.request.urlretrieve('https://www.gutenberg.org/cache/epub/100/pg100.txt', 'data/input.txt')\"")
+        print("  python -m pip install -r requirements-data.txt")
+        print("  python download_data.py")
         raise SystemExit(1)
 
     print(config)
