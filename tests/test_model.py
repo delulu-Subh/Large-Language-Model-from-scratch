@@ -52,18 +52,35 @@ def test_generation_never_exceeds_model_context_window():
     assert generated.shape[1] > model.config.block_size
 
 
-def test_gpt_generate_temperature_zero_uses_greedy_argmax():
+def test_gpt_generate_temperature_zero_uses_greedy_argmax(monkeypatch):
     model = tiny_model().eval()
+    cached_input_lengths = []
 
-    def fixed_logits(input_ids, targets=None):
+    def fixed_logits(input_ids, past_key_values=None):
+        cached_input_lengths.append(input_ids.shape[1])
         logits = torch.zeros(
             (input_ids.shape[0], 1, model.config.vocab_size),
             device=input_ids.device,
         )
         logits[:, :, 17] = 1.0
-        return logits, None
 
-    model.forward = fixed_logits
+        past_length = (
+            0
+            if past_key_values is None
+            else past_key_values[0][0].shape[-2]
+        )
+        cache_length = past_length + input_ids.shape[1]
+        cache_shape = (
+            input_ids.shape[0],
+            model.config.n_head,
+            cache_length,
+            model.config.n_embd // model.config.n_head,
+        )
+        key = torch.zeros(cache_shape, device=input_ids.device)
+        value = torch.zeros_like(key)
+        return logits, ((key, value),)
+
+    monkeypatch.setattr(model, "forward_cached", fixed_logits)
     prompt = torch.tensor([[1, 2, 3]])
     generated = model.generate(
         prompt,
@@ -72,6 +89,7 @@ def test_gpt_generate_temperature_zero_uses_greedy_argmax():
         top_k=0,
     )
     assert generated[:, -3:].tolist() == [[17, 17, 17]]
+    assert cached_input_lengths == [3, 1, 1]
 
 
 def test_gpt_generate_rejects_invalid_temperature_and_top_k():
