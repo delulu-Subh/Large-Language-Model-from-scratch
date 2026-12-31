@@ -174,7 +174,17 @@ repeated n-gram rate, maximum n-gram frequency, and heuristic repetition flags.
 Its default is a word-level 3-gram audit with a 0.35 repeated-occurrence
 threshold. Short answers are handled separately when too few tokens exist to
 form an n-gram. The flags are diagnostic heuristics, not an automatic model
-quality pass/fail decision.
+quality decision. The trained-checkpoint acceptance workflow also applies a
+separate minimum-quality gate to the held-out report and repetition diagnostics:
+
+    python scripts/model_quality_gate.py --evaluation-report artifacts/sft-evaluation-report.json --repetition-report artifacts/repetition-diagnostics.json --output artifacts/quality-gate.json
+
+The gate requires at least 50 held-out examples, at least 95% coverage, no more
+than 1% empty outputs, no more than 35% repetition-flagged outputs, mean
+repeated 3-gram rate at or below 0.25, mean unique-token ratio at or above 0.50,
+and a verified tokenizer/checkpoint fingerprint. The thresholds are explicit
+anti-degeneration safeguards; passing them does not certify factuality,
+reasoning, instruction following, or safety. Human review remains required.
 
 For a reproducible CPU experiment on GitHub Actions, the branch includes
 the **MiniGPT OASST1 SFT** workflow. It pins the OpenAssistant OASST1 revision,
