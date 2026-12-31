@@ -190,6 +190,7 @@ def write_token_splits(
 
             for handle in outputs.values():
                 handle.flush()
+                os.fsync(handle.fileno())
 
         for split, path in destinations.items():
             if counts[split]["tokens"] <= block_size:
