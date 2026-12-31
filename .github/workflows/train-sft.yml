@@ -8,10 +8,15 @@ on:
         required: true
         default: "5000"
         type: string
+      tokenizer_vocab_size:
+        description: Vocabulary size for the BPE tokenizer trained on OASST1
+        required: true
+        default: "8000"
+        type: string
       pretraining_steps:
         description: Total small-model pretraining optimizer steps
         required: true
-        default: "1500"
+        default: "5000"
         type: string
       pretraining_batch_size:
         description: CPU pretraining batch size
@@ -21,7 +26,7 @@ on:
       steps:
         description: Total SFT optimizer steps
         required: true
-        default: "1500"
+        default: "5000"
         type: string
       batch_size:
         description: SFT batch size
@@ -41,6 +46,9 @@ on:
       - "chat_format.py"
       - "model.py"
       - "checkpoint_utils.py"
+      - "config.py"
+      - "tokenizer.py"
+      - "train.py"
 
 permissions:
   contents: read
@@ -62,6 +70,7 @@ jobs:
       OPENBLAS_NUM_THREADS: "2"
       TOKENIZERS_PARALLELISM: "false"
       MAX_CONVERSATIONS: ${{ inputs.max_conversations || '5000' }}
+      TOKENIZER_VOCAB_SIZE: ${{ inputs.tokenizer_vocab_size || '8000' }}
       PRETRAIN_STEPS: ${{ inputs.pretraining_steps || '5000' }}
       PRETRAIN_BATCH_SIZE: ${{ inputs.pretraining_batch_size || '2' }}
       TRAIN_STEPS: ${{ inputs.steps || '5000' }}
@@ -87,6 +96,7 @@ jobs:
 
           limits = {
               "MAX_CONVERSATIONS": (2, 10000),
+              "TOKENIZER_VOCAB_SIZE": (512, 16000),
               "PRETRAIN_STEPS": (1, 10000),
               "PRETRAIN_BATCH_SIZE": (1, 8),
               "TRAIN_STEPS": (1, 10000),
@@ -141,22 +151,23 @@ jobs:
         run: |
           python train.py \
             --preset small \
+            --vocab_size "$TOKENIZER_VOCAB_SIZE" \
             --checkpoint artifacts/minigpt-small-base.pt \
-            --tokenizer tokenizer.json \
+            --tokenizer artifacts/minigpt-tokenizer.json \
             --data_dir data/pretraining \
             --max_iters "$PRETRAIN_STEPS" \
             --batch_size "$PRETRAIN_BATCH_SIZE" \
-            --eval_interval 250 \
-            --save_interval 500 \
-            --eval_iters 2 \
+            --eval_interval 500 \
+            --save_interval 1000 \
+            --eval_iters 20 \
             --log_interval 50 \
             --device cpu
 
       - name: Evaluate the pretrained small model before SFT
         run: |
           python evaluate_assistant.py \
-            --checkpoint artifacts/minigpt-small-base.pt \
-            --tokenizer tokenizer.json \
+            --checkpoint artifacts/minigpt-small-base.best.pt \
+            --tokenizer artifacts/minigpt-tokenizer.json \
             --dataset data/evaluation/oasst1-validation.jsonl \
             --output artifacts/pre-sft-evaluation-report.json \
             --device cpu \
@@ -165,8 +176,8 @@ jobs:
       - name: Fine-tune on assistant-only targets
         run: |
           python sft.py \
-            --checkpoint artifacts/minigpt-small-base.pt \
-            --tokenizer tokenizer.json \
+            --checkpoint artifacts/minigpt-small-base.best.pt \
+            --tokenizer artifacts/minigpt-tokenizer.json \
             --dataset data/sft/train.jsonl \
             --output artifacts/minigpt-sft.pt \
             --steps "$TRAIN_STEPS" \
@@ -229,6 +240,8 @@ jobs:
           name: minigpt-oasst1-sft-${{ github.run_number }}
           path: |
             artifacts/minigpt-small-base.pt
+            artifacts/minigpt-small-base.best.pt
+            artifacts/minigpt-tokenizer.json
             artifacts/minigpt-sft.pt
             artifacts/.minigpt-sft.pt.resume.pt
             artifacts/*evaluation-report.json

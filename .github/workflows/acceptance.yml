@@ -88,6 +88,8 @@ jobs:
                 --name "minigpt-oasst1-sft-$run_number" \
                 --dir artifacts
               test -s artifacts/minigpt-small-base.pt
+              test -s artifacts/minigpt-small-base.best.pt
+              test -s artifacts/minigpt-tokenizer.json
               test -s artifacts/minigpt-sft.pt
               test -s artifacts/pre-sft-evaluation-report.json
               test -s artifacts/sft-evaluation-report.json
@@ -121,13 +123,13 @@ jobs:
             --volume "$PWD/artifacts:/models:ro" \
             --mount type=volume,source=minigpt-acceptance-data,target=/data \
             --env MINIGPT_CHECKPOINT=/models/minigpt-sft.pt \
-            --env MINIGPT_TOKENIZER=/app/tokenizer.json \
+            --env MINIGPT_TOKENIZER=/models/minigpt-tokenizer.json \
             --env MINIGPT_DB_PATH=/data/minigpt.sqlite3 \
             --env MINIGPT_DEVICE=cpu \
             minigpt:acceptance
 
       - name: Exercise trained model through the browser and restart the container
-        run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --output artifacts/browser-acceptance.json
+        run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --tokenizer artifacts/minigpt-tokenizer.json --output artifacts/browser-acceptance.json
 
       - name: Capture container logs on acceptance failure
         if: failure()
@@ -141,6 +143,8 @@ jobs:
           path: |
             artifacts/browser-acceptance.json
             artifacts/minigpt-small-base.pt
+            artifacts/minigpt-small-base.best.pt
+            artifacts/minigpt-tokenizer.json
             artifacts/minigpt-sft.pt
             artifacts/bundled-base-evaluation-report.json
             artifacts/pre-sft-evaluation-report.json

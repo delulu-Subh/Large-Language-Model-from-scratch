@@ -159,7 +159,7 @@ improve.
 Create a held-out evaluation set as described in
 data/evaluation/README.md, then run:
 
-    python evaluate_assistant.py --checkpoint artifacts/minigpt-sft.pt --tokenizer tokenizer.json --dataset data/evaluation/test.jsonl --output artifacts/evaluation-report.json
+    python evaluate_assistant.py --checkpoint artifacts/minigpt-sft.pt --tokenizer artifacts/minigpt-tokenizer.json --dataset data/evaluation/test.jsonl --output artifacts/evaluation-report.json
 
 The report includes overall and category-level exact match, token F1, and
 ROUGE-L F1, plus individual model outputs. These reference-overlap metrics are
@@ -168,18 +168,23 @@ diagnostics, not a substitute for factuality checks or human evaluation.
 For a reproducible CPU experiment on GitHub Actions, the branch includes
 the **MiniGPT OASST1 SFT** workflow. It pins the OpenAssistant OASST1 revision,
 creates a reviewed English pretraining corpus and separate held-out validation
-references, evaluates the bundled baseline, pretrains the `small` architecture
-(6 layers, 6 heads, 384-dimensional embeddings, 512-token context), evaluates
-that pretrained checkpoint, then runs assistant-only SFT and evaluates the
-result on the separate validation split. The workflow uploads both model
-checkpoints, data provenance reports, and evaluation reports as a 30-day
-artifact.
+references, evaluates the bundled baseline, trains a corpus-specific 8,000-token
+BPE vocabulary, and pretrains the `small` architecture (6 layers, 6 heads,
+384-dimensional embeddings, 512-token context). It preserves the best
+pretraining-validation checkpoint separately from the latest resumable
+checkpoint, initializes assistant-only SFT from those best weights, and
+evaluates the result on the separate validation split. The workflow uploads
+the exact tokenizer, best and latest pretraining checkpoints, SFT checkpoint,
+data provenance, and evaluation reports as a 30-day artifact.
 
 The bounded CPU experiment uses up to 50,000 reviewed source messages for
-pretraining, up to 5,000 eligible complete conversations for SFT, 1,500
-pretraining steps with batch size 2, and 1,500 SFT steps with batch size 4.
-Pretraining checkpoints are saved every 500 steps and progress is logged every
-50 steps. Actual eligible message/conversation counts are recorded in the
+pretraining, up to 5,000 eligible complete conversations for SFT, 5,000
+pretraining steps with batch size 2, and 5,000 SFT steps with batch size 4.
+Pretraining validation averages 20 batches every 500 steps; recovery checkpoints
+are saved every 1,000 steps and progress is logged every 50 steps. The tokenizer
+is trained from the reviewed pretraining corpus with an 8,000-token target
+vocabulary. The workflow's manual-dispatch defaults and push-event defaults are
+kept aligned. Actual eligible message/conversation counts are recorded in the
 preparation reports. The inputs enforce conservative upper bounds for
 GitHub-hosted runners. This is a small research experiment, not a claim of
 production assistant quality. Review the held-out outputs and failure cases
@@ -207,14 +212,16 @@ device with MINIGPT_DEVICE=cpu|cuda|mps.
 
 After the **MiniGPT OASST1 SFT** workflow succeeds, download its
 `minigpt-oasst1-sft-<run-number>` artifact from the GitHub Actions run summary.
-Extract `minigpt-sft.pt` into the repository's `artifacts/` directory. Keep
-the matching tracked `tokenizer.json` from the same feature-branch revision;
-the runtime verifies its SHA-256 fingerprint against the checkpoint.
+Extract `minigpt-sft.pt` and `minigpt-tokenizer.json` into the repository's
+`artifacts/` directory. The tokenizer is generated from the same reviewed
+OASST1 corpus used for pretraining; do not substitute the tracked
+`tokenizer.json`. The runtime verifies its SHA-256 fingerprint against the
+checkpoint.
 
 In Windows PowerShell, set the trained checkpoint before starting the API:
 
     $env:MINIGPT_CHECKPOINT = "artifacts/minigpt-sft.pt"
-    $env:MINIGPT_TOKENIZER = "tokenizer.json"
+    $env:MINIGPT_TOKENIZER = "artifacts/minigpt-tokenizer.json"
     $env:MINIGPT_DEVICE = "cpu"
     uvicorn api.main:app --host 127.0.0.1 --port 8000
 

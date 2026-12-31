@@ -105,8 +105,17 @@ def api_messages(base_url: str, conversation_id: str) -> list[dict[str, Any]]:
     return get_json(base_url, f"/api/conversations/{conversation_id}/messages")
 
 
-def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
+def run_acceptance(
+    base_url: str,
+    output_path: Path,
+    tokenizer_path: Path | None = None,
+) -> dict[str, Any]:
     model = wait_for_model(base_url)
+    tokenizer_path = Path(
+        tokenizer_path or REPOSITORY_ROOT / "tokenizer.json"
+    ).expanduser().resolve()
+    if not tokenizer_path.is_file():
+        raise FileNotFoundError(f"Acceptance tokenizer not found: {tokenizer_path}")
     checks: list[str] = []
     browser_errors: list[str] = []
 
@@ -168,9 +177,7 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
             + "Please respond briefly."
             for turn in range(1, 9)
         ]
-        stress_tokenizer = BPETokenizer.load(
-            Path(__file__).resolve().parents[1] / "tokenizer.json"
-        )
+        stress_tokenizer = BPETokenizer.load(tokenizer_path)
         stress_user_tokens = sum(
             len(stress_tokenizer.encode(prompt)) for prompt in stress_prompts
         )
@@ -213,6 +220,19 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
             text=True,
         )
         model_after_restart = wait_for_model(base_url, timeout_seconds=180)
+        for field in (
+            "parameters",
+            "context_length",
+            "checkpoint_step",
+            "training_method",
+            "tokenizer_fingerprint_verified",
+        ):
+            if model_after_restart.get(field) != model.get(field):
+                raise AssertionError(
+                    f"The model changed across the container restart: "
+                    f"{field} was {model.get(field)!r}, "
+                    f"now {model_after_restart.get(field)!r}"
+                )
         saved_after_restart = api_messages(base_url, conversation_id)
         if saved_after_restart != saved_before_restart:
             raise AssertionError("Conversation data changed across the container restart")
@@ -255,6 +275,7 @@ def run_acceptance(base_url: str, output_path: Path) -> dict[str, Any]:
             "tokenizer_fingerprint_verified": model.get(
                 "tokenizer_fingerprint_verified"
             ),
+            "tokenizer_path": str(tokenizer_path),
         },
         "conversation_id": conversation_id,
         "persisted_messages": len(saved_after_restart),
@@ -278,12 +299,22 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument(
+        "--tokenizer",
+        type=Path,
+        default=REPOSITORY_ROOT / "tokenizer.json",
+        help="Exact tokenizer paired with the deployed model checkpoint",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=Path("artifacts/browser-acceptance.json"),
     )
     args = parser.parse_args()
-    report = run_acceptance(args.base_url.rstrip("/"), args.output)
+    report = run_acceptance(
+        args.base_url.rstrip("/"),
+        args.output,
+        args.tokenizer,
+    )
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
