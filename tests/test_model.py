@@ -437,14 +437,15 @@ def test_gpt_generate_uses_kv_cache_in_eval_mode(monkeypatch):
         calls.append(input_ids.shape[1])
         return original_forward_cached(input_ids, past_key_values)
 
+    forward_calls = []
+    original_forward = model.forward
+
+    def track_forward(input_ids, targets=None, **kwargs):
+        forward_calls.append(input_ids.shape[1])
+        return original_forward(input_ids, targets, **kwargs)
+
     monkeypatch.setattr(model, "forward_cached", track_forward_cached)
-    monkeypatch.setattr(
-        model,
-        "forward",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("evaluation generation should use the KV cache")
-        ),
-    )
+    monkeypatch.setattr(model, "forward", track_forward)
     prompt = torch.tensor([[1, 2, 3]])
     generated = model.generate(
         prompt,
@@ -455,4 +456,5 @@ def test_gpt_generate_uses_kv_cache_in_eval_mode(monkeypatch):
 
     assert generated.shape == (1, 6)
     assert calls == [3, 1, 1]
+    assert forward_calls == [3, 1, 1]
 
