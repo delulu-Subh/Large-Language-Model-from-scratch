@@ -286,27 +286,33 @@ def generate_streaming(
         )
 
     device = next(model.parameters()).device
-    idx    = encode_prompt(prompt, tokenizer, str(device))
+    idx = encode_prompt(prompt, tokenizer, str(device))
     text_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    supports_cache = callable(getattr(model, "forward_cached", None))
+    cached_logits = None
+    past_key_values = None
+    cached_context_length = 0
 
-    # Print the prompt first (so the output looks continuous)
+    # Print the prompt first (so the output looks continuous).
     print(prompt, end="", flush=True)
 
     with torch.no_grad():
-        for _ in range(max_tokens):
+        if supports_cache:
+            initial_context = idx[:, -model.config.block_size:]
+            cached_logits, past_key_values = model.forward_cached(initial_context)
+            cached_context_length = initial_context.size(1)
 
-            # Crop to block_size if needed
-            idx_cond = idx if idx.size(1) <= model.config.block_size \
-                       else idx[:, -model.config.block_size:]
-
-            # Forward pass — only need the last token's logits
-            logits, _ = model(idx_cond)
-            logits     = logits[:, -1, :]           # (1, vocab_size)
+        for generation_index in range(max_tokens):
+            if supports_cache:
+                logits = cached_logits[:, -1, :]
+            else:
+                idx_cond = idx[:, -model.config.block_size:]
+                logits, _ = model(idx_cond)
+                logits = logits[:, -1, :]
 
             if temperature == 0:
                 next_token = torch.argmax(logits, dim=-1, keepdim=True)
             else:
-                # Apply temperature and optional top-k filtering.
                 logits = logits / temperature
                 if top_k:
                     top_indices = torch.topk(
@@ -315,13 +321,9 @@ def generate_streaming(
                     keep = torch.zeros_like(logits, dtype=torch.bool)
                     keep.scatter_(dim=-1, index=top_indices, value=True)
                     logits = logits.masked_fill(~keep, float("-inf"))
-
                 probabilities = F.softmax(logits, dim=-1)
-                next_token = torch.multinomial(
-                    probabilities, num_samples=1
-                )
+                next_token = torch.multinomial(probabilities, num_samples=1)
 
-            # Decode just this one token and print it immediately
             token_id = int(next_token.item())
             if token_id == getattr(tokenizer, "eos_token_id", None):
                 break
@@ -330,8 +332,21 @@ def generate_streaming(
             if token_str:
                 print(token_str, end="", flush=True)
 
-            # Append to running sequence
-            idx = torch.cat([idx, next_token], dim=1)
+            idx = torch.cat((idx, next_token), dim=1)
+
+            if supports_cache and generation_index + 1 < max_tokens:
+                if cached_context_length < model.config.block_size:
+                    cached_logits, past_key_values = model.forward_cached(
+                        next_token,
+                        past_key_values,
+                    )
+                    cached_context_length += 1
+                else:
+                    sliding_context = idx[:, -model.config.block_size:]
+                    cached_logits, past_key_values = model.forward_cached(
+                        sliding_context
+                    )
+                    cached_context_length = sliding_context.size(1)
 
     final_text = text_decoder.decode(b"", final=True)
     if final_text:
