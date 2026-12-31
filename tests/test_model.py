@@ -331,31 +331,42 @@ def test_gpt_generate_rebuilds_cache_when_context_window_slides(monkeypatch):
     ]
 
 
-def test_gpt_generate_uses_full_forward_while_training(monkeypatch):
+def test_gpt_generate_requires_evaluation_mode():
     model = tiny_model().train()
-    calls = []
-    original_forward = model.forward
-
-    def track_forward(input_ids, targets=None, **kwargs):
-        calls.append(input_ids.shape[1])
-        return original_forward(input_ids, targets, **kwargs)
-
-    monkeypatch.setattr(model, "forward", track_forward)
-    monkeypatch.setattr(
-        model,
-        "forward_cached",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("training mode must not use the inference cache")
-        ),
-    )
     prompt = torch.tensor([[1, 2, 3]])
+    with pytest.raises(RuntimeError, match=r"model\.eval\(\)"):
+        model.generate(prompt, max_new_tokens=1, temperature=0, top_k=0)
+
+
+def test_residual_projection_initialization_scales_attention_and_mlp():
+    torch.manual_seed(101)
+    config = GPTConfig(
+        vocab_size=300,
+        block_size=16,
+        n_layer=4,
+        n_head=2,
+        n_embd=64,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    expected_std = 0.02 / (2 * config.n_layer) ** 0.5
+    for block in model.transformer["h"]:
+        assert abs(block.attn.c_proj.weight.std().item() - expected_std) < 0.002
+        assert abs(block.ffn.net[2].weight.std().item() - expected_std) < 0.002
+        assert torch.count_nonzero(block.attn.c_proj.bias).item() == 0
+        assert torch.count_nonzero(block.ffn.net[2].bias).item() == 0
+
+
+def test_generate_stops_at_eos_token():
+    model = tiny_model().eval()
+    prompt = torch.tensor([[1, 2]])
     generated = model.generate(
         prompt,
-        max_new_tokens=3,
+        max_new_tokens=8,
         temperature=0,
         top_k=0,
+        eos_token_id=17,
     )
-
-    assert generated.shape == (1, 6)
-    assert calls == [3, 4, 5]
+    assert generated.shape == (1, 3)
+    assert generated[0, -1].item() == 17
 

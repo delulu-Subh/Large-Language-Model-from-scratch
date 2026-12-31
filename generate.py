@@ -46,7 +46,7 @@ from checkpoint_utils import (
 # DEFAULT SETTINGS  —  change these or override via command-line flags
 # ===========================================================================
 
-CHECKPOINT_PATH = "checkpoint.pt"    # trained model weights
+CHECKPOINT_PATH = "checkpoint_50mb.pt"    # trained model weights
 TOKENIZER_FILE  = "tokenizer.json"   # saved tokenizer vocabulary
 MAX_NEW_TOKENS  = 200                # how many tokens to generate
 TEMPERATURE     = 1.0                # creativity knob (see below)
@@ -215,9 +215,10 @@ def generate_text(
     with torch.no_grad():
         idx = model.generate(
             idx,
-            max_new_tokens = max_tokens,
-            temperature    = temperature,
-            top_k          = top_k,
+            max_new_tokens=max_tokens,
+            temperature=temperature,
+            top_k=top_k,
+            eos_token_id=getattr(tokenizer, "eos_token_id", None),
         )
 
     # ── Decode all token IDs back to a string ─────────────────────────
@@ -256,8 +257,12 @@ def generate_streaming(
 
     _validate_generation_settings(max_tokens, temperature, top_k)
 
+    if model.training:
+        raise RuntimeError(
+            "Generation requires model.eval() so dropout is disabled."
+        )
     device = next(model.parameters()).device
-    idx    = encode_prompt(prompt, tokenizer, str(device))
+    idx = encode_prompt(prompt, tokenizer, str(device))
     text_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     # Print the prompt first (so the output looks continuous)
@@ -280,18 +285,26 @@ def generate_streaming(
                 # Apply temperature and optional top-k filtering.
                 logits = logits / temperature
                 if top_k:
-                    top_values, _ = torch.topk(
-                        logits, min(top_k, logits.size(-1))
-                    )
-                    logits[logits < top_values[:, [-1]]] = float("-inf")
+                    keep_indices = torch.topk(
+                        logits, min(top_k, logits.size(-1)), dim=-1
+                    ).indices
+                    keep_mask = torch.zeros_like(logits, dtype=torch.bool)
+                    keep_mask.scatter_(dim=-1, index=keep_indices, value=True)
+                    logits = logits.masked_fill(~keep_mask, float("-inf"))
 
                 probabilities = F.softmax(logits, dim=-1)
                 next_token = torch.multinomial(
                     probabilities, num_samples=1
                 )
 
-            # Decode just this one token and print it immediately
+            # A dedicated document-end token terminates generation without
+            # being rendered as text.
             token_id = int(next_token.item())
+            eos_token_id = getattr(tokenizer, "eos_token_id", None)
+            if eos_token_id is not None and token_id == eos_token_id:
+                break
+
+            # Decode just this one token and print it immediately.
             token_bytes = tokenizer.vocab[token_id]
             token_str = text_decoder.decode(token_bytes, final=False)
             if token_str:

@@ -414,15 +414,19 @@ def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
             f"Need at least {BLOCK_SIZE + 1} tokens, found {len(data)}."
         )
 
-    starts = torch.randint(0, len(data) - BLOCK_SIZE, (BATCH_SIZE,)).tolist()
-    x = torch.stack([
-        torch.from_numpy(data[index:index + BLOCK_SIZE].astype(np.int64))
-        for index in starts
-    ])
-    y = torch.stack([
-        torch.from_numpy(data[index + 1:index + BLOCK_SIZE + 1].astype(np.int64))
-        for index in starts
-    ])
+    # Gather all windows in one vectorized NumPy operation. The sampling RNG
+    # remains PyTorch's CPU generator, so checkpointed RNG state stays effective.
+    starts = torch.randint(
+        0, len(data) - BLOCK_SIZE, (BATCH_SIZE,), device="cpu"
+    ).numpy()
+    offsets = np.arange(BLOCK_SIZE + 1, dtype=np.int64)
+    batch = np.asarray(
+        data[starts[:, None] + offsets[None, :]],
+        dtype=np.int64,
+    )
+    batch = torch.from_numpy(batch)
+    x = batch[:, :-1]
+    y = batch[:, 1:]
 
     if device == "cuda":
         x = x.pin_memory().to(device, non_blocking=True)
@@ -1037,7 +1041,10 @@ def train(resume: bool = False) -> None:
         )
 
     print(f"\nStarting training for {MAX_ITERS} steps ...\n")
-    t0 = time.time()
+    if DEVICE == "cuda":
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    last_log_step = start_step
 
     for step in range(start_step, MAX_ITERS):
         lr = get_lr(step)
@@ -1112,11 +1119,17 @@ def train(resume: bool = False) -> None:
         optimizer.step()
 
         if step % LOG_INTERVAL == 0:
-            t1 = time.time()
+            if DEVICE == "cuda":
+                torch.cuda.synchronize()
+            t1 = time.perf_counter()
             dt = max(t1 - t0, 1e-9)
+            completed_updates = step + 1 - last_log_step
+            last_log_step = step + 1
             t0 = t1
 
-            tokens_per_sec = (BATCH_SIZE * BLOCK_SIZE * LOG_INTERVAL) / dt
+            tokens_per_sec = (
+                BATCH_SIZE * BLOCK_SIZE * completed_updates
+            ) / dt
 
             print(
                 f"  step {step:5d} | loss {loss.item():.4f} | "

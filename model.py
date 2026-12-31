@@ -214,14 +214,30 @@ class CausalSelfAttention(nn.Module):
         if total_length > self.mask.shape[-1]:
             raise ValueError("Cached sequence exceeds the model context window")
 
-        scale = 1.0 / math.sqrt(head_dim)
-        att = (q @ k.transpose(-2, -1)) * scale
-        causal_mask = self.mask[:, :, past_length:total_length, :total_length]
-        att = att.masked_fill(~causal_mask, float("-inf"))
-
-        att = F.softmax(att, dim=-1)
-        att = self.attn_dropout(att)
-        y = att @ v
+        dropout_p = self.dropout if self.training else 0.0
+        if past_length == 0:
+            # Let PyTorch choose the best available fused causal-attention kernel.
+            y = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=None,
+                dropout_p=dropout_p,
+                is_causal=True,
+            )
+        else:
+            # SDPA's non-square is_causal mask is upper-left aligned. Cached
+            # queries are offset by past_length, so use the explicit lower-right
+            # causal slice to let each new token attend to all earlier keys.
+            causal_mask = self.mask[:, :, past_length:total_length, :total_length]
+            y = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=causal_mask,
+                dropout_p=dropout_p,
+                is_causal=False,
+            )
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         y = self.resid_dropout(self.c_proj(y))
 
@@ -358,10 +374,11 @@ class GPT(nn.Module):
         # Initialise weights (important for stable training)
         self.apply(self._init_weights)
 
-        # Scale down the residual projections at init (GPT-2 trick)
-        for name, param in self.named_parameters():
-            if name.endswith("c_proj.weight"):
-                nn.init.normal_(param, mean=0.0, std=0.02 / math.sqrt(2 * config.n_layer))
+        # Scale both residual branches (attention and MLP) consistently.
+        residual_std = 0.02 / math.sqrt(2 * config.n_layer)
+        for block in self.transformer["h"]:
+            nn.init.normal_(block.attn.c_proj.weight, mean=0.0, std=residual_std)
+            nn.init.normal_(block.ffn.net[2].weight, mean=0.0, std=residual_std)
 
         print(f"GPT model: {self.num_parameters():,} parameters")
 
@@ -589,6 +606,7 @@ class GPT(nn.Module):
         max_new_tokens: int,
         temperature: float = 1.0,
         top_k: int | None = None,
+        eos_token_id: int | None = None,
     ) -> torch.Tensor:
         """
         Auto-regressively generate new tokens using cached inference when the
@@ -596,8 +614,18 @@ class GPT(nn.Module):
         context window reaches block_size so learned absolute positions retain
         the same semantics as full-prefix generation.
         """
+        if self.training:
+            raise RuntimeError(
+                "Generation requires model.eval() so dropout is disabled."
+            )
         if max_new_tokens < 0:
             raise ValueError("max_new_tokens must be non-negative")
+        if eos_token_id is not None and (
+            isinstance(eos_token_id, bool)
+            or not isinstance(eos_token_id, Integral)
+            or not 0 <= eos_token_id < self.config.vocab_size
+        ):
+            raise ValueError("eos_token_id must be a valid vocabulary index")
         if not math.isfinite(temperature) or temperature < 0:
             raise ValueError("temperature must be finite and non-negative")
         if top_k is not None and top_k < 0:
@@ -627,10 +655,12 @@ class GPT(nn.Module):
             else:
                 logits = logits / temperature
                 if top_k:
-                    top_values, _ = torch.topk(
-                        logits, min(top_k, logits.size(-1))
-                    )
-                    logits[logits < top_values[:, [-1]]] = float("-inf")
+                    keep_indices = torch.topk(
+                        logits, min(top_k, logits.size(-1)), dim=-1
+                    ).indices
+                    keep_mask = torch.zeros_like(logits, dtype=torch.bool)
+                    keep_mask.scatter_(dim=-1, index=keep_indices, value=True)
+                    logits = logits.masked_fill(~keep_mask, float("-inf"))
 
                 probabilities = F.softmax(logits, dim=-1)
                 next_token = torch.multinomial(
@@ -639,6 +669,11 @@ class GPT(nn.Module):
                 )
 
             idx = torch.cat((idx, next_token), dim=1)
+
+            if eos_token_id is not None and bool(
+                torch.all(next_token == eos_token_id).item()
+            ):
+                break
 
             if use_cache and generation_index + 1 < max_new_tokens:
                 if cached_context_length < self.config.block_size:

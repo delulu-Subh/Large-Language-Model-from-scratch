@@ -32,6 +32,7 @@ class ScriptedModel(nn.Module):
         self.config = SimpleNamespace(block_size=128)
         self.output_ids = list(output.encode("utf-8"))
         self.index = 0
+        self.eval()
 
     def forward(self, input_ids):
         token = self.output_ids[self.index]
@@ -124,6 +125,16 @@ def test_generation_wrappers_reject_non_finite_temperature(generator, temperatur
             top_k=1,
         )
 
+
+
+def test_streaming_generation_rejects_training_mode(capsys):
+    model = ScriptedModel("G").train()
+    tokenizer = ByteTokenizer()
+    with pytest.raises(RuntimeError, match=r"model\.eval\(\)"):
+        generate_streaming(
+            model, tokenizer, prompt="Prompt: ", max_tokens=1,
+            temperature=0, top_k=0,
+        )
 
 
 def test_streaming_generation_temperature_zero_uses_greedy_argmax(capsys):

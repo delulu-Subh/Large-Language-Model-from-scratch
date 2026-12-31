@@ -139,6 +139,10 @@ def _iter_reply_chunks_impl(
     The incremental UTF-8 decoder prevents replacement characters when a BPE
     token ends in the middle of a multi-byte character.
     """
+    if model.training:
+        raise RuntimeError(
+            "Generation requires model.eval() so dropout is disabled."
+        )
     if max_new_tokens < 1:
         raise ValueError("max_new_tokens must be positive")
     if not math.isfinite(temperature) or temperature <= 0:
@@ -186,16 +190,20 @@ def _iter_reply_chunks_impl(
             )
         else:
             if top_k:
-                cutoff = torch.topk(
-                    next_logits, min(top_k, next_logits.size(-1))
-                ).values[:, -1]
-                next_logits = next_logits.masked_fill(
-                    next_logits < cutoff.unsqueeze(-1), float("-inf")
-                )
+                keep_indices = torch.topk(
+                    next_logits, min(top_k, next_logits.size(-1)), dim=-1
+                ).indices
+                keep_mask = torch.zeros_like(next_logits, dtype=torch.bool)
+                keep_mask.scatter_(dim=-1, index=keep_indices, value=True)
+                next_logits = next_logits.masked_fill(~keep_mask, float("-inf"))
             next_logits = _apply_top_p(next_logits, top_p)
             probabilities = F.softmax(next_logits, dim=-1)
             next_token = torch.multinomial(probabilities, num_samples=1)
         token_id = int(next_token.item())
+        eos_token_id = getattr(tokenizer, "eos_token_id", None)
+        if eos_token_id is not None and token_id == eos_token_id:
+            break
+
         pending.append(token_id)
         sequence = torch.cat((sequence, next_token), dim=1)
 
