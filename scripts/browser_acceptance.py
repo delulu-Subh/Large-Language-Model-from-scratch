@@ -164,7 +164,7 @@ def run_acceptance(
         if not first_reply:
             raise AssertionError("The first streamed assistant response was empty")
         page.wait_for_function(
-            """() => performance.getEntriesByType("resource").some(
+            r"""() => performance.getEntriesByType("resource").some(
               entry => /\/assets\/MarkdownMessage-[^/]+\.js(?:\?|$)/.test(entry.name)
             )""",
             timeout=20_000,
