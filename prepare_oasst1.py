@@ -118,6 +118,7 @@ def build_sft_examples(
     seed: int = 1337,
     language: str = "en",
     split: str = "train",
+    require_two: bool = True,
 ) -> list[dict[str, Any]]:
     """Reconstruct one best-ranked, complete assistant path per OASST tree.
 
@@ -255,10 +256,11 @@ def build_sft_examples(
         })
         seen_tree_ids.add(tree_id)
 
-    if len(examples) < 2:
+    minimum_examples = 2 if require_two else 1
+    if len(examples) < minimum_examples:
         raise ValueError(
-            "Fewer than two eligible English OASST conversations remained. "
-            "Check the selected split and review filters."
+            f"Fewer than {minimum_examples} eligible English OASST conversations "
+            "remained. Check the selected split and review filters."
         )
 
     random.Random(seed).shuffle(examples)

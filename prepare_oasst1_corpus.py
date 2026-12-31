@@ -12,11 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from chat_format import (
-    ASSISTANT_TOKEN, END_MESSAGE_TOKEN, END_TURN_TOKEN, USER_TOKEN,
-    escape_content_markers,
+    END_MESSAGE_TOKEN, END_TURN_TOKEN, ROLE_TOKENS, escape_content_markers,
 )
 from prepare_oasst1 import (
-    DATASET_ID, DATASET_LICENSE, DATASET_REVISION, _is_usable_message,
+    DATASET_ID, DATASET_LICENSE, DATASET_REVISION, build_sft_examples,
 )
 
 DEFAULT_OUTPUT = "data/pretraining/input.txt"
@@ -28,46 +27,57 @@ def build_pretraining_text(
     max_messages: int = 50_000,
     language: str = "en",
 ) -> tuple[str, int]:
-    """Serialize eligible OASST1 messages using the chat role markers."""
+    """Serialize complete, best-ranked OASST conversation paths as JSONL docs."""
     if type(max_messages) is not int or max_messages < 2:
         raise ValueError("max_messages must be an integer of at least 2")
     if not isinstance(language, str) or not language.strip():
         raise ValueError("language must be a non-empty string")
 
-    eligible: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for row in rows:
-        if not isinstance(row, Mapping):
-            raise ValueError("Every OASST1 row must be a mapping")
-        message_id = row.get("message_id")
-        if not isinstance(message_id, str) or not message_id:
-            continue
-        if message_id in seen_ids:
-            raise ValueError(f"Duplicate OASST message_id: {message_id}")
-        seen_ids.add(message_id)
-        if _is_usable_message(row, language=language):
-            eligible.append(dict(row))
-
-    eligible.sort(
-        key=lambda row: (
-            str(row.get("message_tree_id") or ""),
-            str(row.get("created_date") or ""),
-            str(row.get("message_id") or ""),
-        )
+    conversations = build_sft_examples(
+        rows,
+        max_conversations=max_messages,
+        seed=1337,
+        language=language,
+        split="pretraining",
+        require_two=False,
     )
-    selected = eligible[:max_messages]
-    if len(selected) < 2:
-        raise ValueError("Fewer than two eligible reviewed OASST1 messages remained")
+    conversations.sort(
+        key=lambda item: str(item["source"]["message_tree_id"])
+    )
 
-    parts: list[str] = []
-    for row in selected:
-        assistant = row["role"] == "assistant"
-        role_token = ASSISTANT_TOKEN if assistant else USER_TOKEN
-        terminator = END_TURN_TOKEN if assistant else END_MESSAGE_TOKEN
-        body = escape_content_markers(str(row["text"]).strip())
-        parts.append(f"{role_token}\n{body}{terminator}\n")
-    return "".join(parts), len(selected)
+    records: list[str] = []
+    included_messages = 0
+    for conversation in conversations:
+        messages = conversation["messages"]
+        message_count = len(messages) - 1
+        if included_messages + message_count > max_messages:
+            continue
 
+        parts: list[str] = []
+        for message in messages:
+            role = message["role"]
+            terminator = (
+                END_TURN_TOKEN if role == "assistant" else END_MESSAGE_TOKEN
+            )
+            body = escape_content_markers(message["content"])
+            parts.append(f"{ROLE_TOKENS[role]}\\n{body}{terminator}\\n")
+
+        records.append(json.dumps(
+            {
+                "id": str(conversation["source"]["message_tree_id"]),
+                "text": "".join(parts),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ))
+        included_messages += message_count
+
+    if included_messages < 2:
+        raise ValueError(
+            "Fewer than two eligible reviewed OASST1 messages in complete "
+            "conversation paths remained."
+        )
+    return "\\n".join(records) + "\\n", included_messages
 
 def write_text_atomic(text: str, output_path: str | Path) -> Path:
     """Write a UTF-8 corpus atomically without replacing prior data on failure."""
@@ -125,6 +135,7 @@ def prepare_oasst1_corpus(
         "split": "train",
         "language": language,
         "messages": message_count,
+        "conversations": sum(1 for line in corpus.splitlines() if line.strip()),
         "bytes": destination.stat().st_size,
         "output": str(destination),
         "sha256": sha256_file(destination),

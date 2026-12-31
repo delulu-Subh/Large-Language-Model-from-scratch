@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from collections.abc import Iterable, Mapping
@@ -17,10 +18,11 @@ def save_articles(
     output_path: str | Path = OUTPUT_FILE,
     target_bytes: int = TARGET_MB * 1024 * 1024,
 ) -> int:
-    """Write streamed article text and atomically replace the existing corpus.
+    """Write one stable-ID JSONL record per streamed article, atomically.
 
     A failed or interrupted stream leaves the previous input file untouched.
-    The byte count includes the UTF-8 encoded paragraph separators.
+    Document identities let pretraining assign whole articles to data splits
+    and constrain every sampled context window to one article.
     """
     if isinstance(target_bytes, bool) or not isinstance(target_bytes, int) or target_bytes < 1:
         raise ValueError("target_bytes must be a positive integer")
@@ -34,14 +36,26 @@ def save_articles(
 
     try:
         with temporary.open("w", encoding="utf-8", newline="") as output:
-            for article in dataset:
+            for index, article in enumerate(dataset):
                 content = article["text"].strip()
                 if not content:
                     continue
-
-                chunk = content + "\n\n"
-                output.write(chunk)
-                written += len(chunk.encode("utf-8"))
+                document_id = article.get("id")
+                if document_id is None or not str(document_id).strip():
+                    raise ValueError(
+                        f"Article {index} has no stable id; document-safe "
+                        "pretraining requires stable article identities."
+                    )
+                title = article.get("title")
+                if isinstance(title, str) and title.strip():
+                    content = title.strip() + "\\n\\n" + content
+                record = json.dumps(
+                    {"id": str(document_id), "text": content},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ) + "\\n"
+                output.write(record)
+                written += len(record.encode("utf-8"))
                 if written >= target_bytes:
                     break
 
