@@ -775,6 +775,15 @@ def test_api_rejects_non_finite_sampling_parameters(tmp_path):
                     headers={"Content-Type": "application/json"},
                 )
                 assert response.status_code == 422
+                payload = response.json()
+                assert isinstance(payload.get("detail"), list)
+                assert any(
+                    error.get("loc", [])[-1:] == [field]
+                    for error in payload["detail"]
+                )
+                # The response must remain strict JSON after reflecting the
+                # rejected non-finite value in its validation details.
+                json.dumps(payload, allow_nan=False)
 
 
 

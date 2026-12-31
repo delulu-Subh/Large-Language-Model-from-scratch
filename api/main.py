@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from typing import Any, Iterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
@@ -20,6 +22,22 @@ from api.store import SQLiteConversationStore
 from chat_format import DEFAULT_SYSTEM_PROMPT
 
 logger = logging.getLogger("minigpt.api")
+
+
+def _json_safe_validation_value(value: Any) -> Any:
+    """Convert validation details to strict JSON-compatible values."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe_validation_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_validation_value(item) for item in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
 
 
 class RenameConversationRequest(BaseModel):
@@ -124,6 +142,21 @@ def create_app(
         description="Local API for the independently trained MiniGPT model.",
         lifespan=lifespan,
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(
+        _request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        # Pydantic includes the rejected input in its error details. Non-finite
+        # JSON numbers are useful diagnostics but JSONResponse uses strict JSON
+        # encoding and would otherwise raise while trying to report the 422.
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": _json_safe_validation_value(exc.errors()),
+            },
+        )
     application.state.runtime = runtime
     application.state.runtime_error = None
     application.state.store = store
