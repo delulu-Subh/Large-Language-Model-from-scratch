@@ -57,6 +57,97 @@ def test_generate_reply_stops_at_end_of_turn_token():
     assert model.calls == len(("OK" + END_TURN_TOKEN).encode("utf-8"))
 
 
+def test_chat_generation_stops_on_reserved_eos_token():
+    class EosTokenizer(ByteTokenizer):
+        eos_token_id = 256
+
+    class EosModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.anchor = nn.Parameter(torch.zeros(()))
+            self.config = SimpleNamespace(block_size=256)
+            self.script = list("OK".encode("utf-8")) + [256]
+            self.calls = 0
+
+        def forward(self, input_ids):
+            token_id = self.script[self.calls]
+            self.calls += 1
+            logits = torch.full(
+                (input_ids.shape[0], 1, 257),
+                -1000.0,
+                device=input_ids.device,
+            )
+            logits[:, :, token_id] = 1000.0
+            return logits, None
+
+    tokenizer = EosTokenizer()
+    model = EosModel()
+    chunks = list(iter_reply_chunks(
+        model,
+        tokenizer,
+        [{"role": "user", "content": "Say OK"}],
+        max_new_tokens=10,
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+    ))
+    assert "".join(chunks) == "OK"
+    assert model.calls == 3
+    assert model.training is True  # generation restores the caller's mode
+
+
+def test_chat_top_k_keeps_exactly_k_tokens_when_logits_tie(monkeypatch):
+    class TiedSamplingModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.anchor = nn.Parameter(torch.zeros(()))
+            self.config = SimpleNamespace(block_size=128)
+
+        def forward(self, input_ids):
+            logits = torch.zeros(
+                (input_ids.shape[0], 1, 256),
+                device=input_ids.device,
+            )
+            logits[:, :, ord("A")] = 2.0
+            logits[:, :, ord("B")] = 2.0
+            return logits, None
+
+    observed_support = []
+
+    def capture_multinomial(probabilities, num_samples):
+        observed_support.extend((probabilities > 0).sum(dim=-1).tolist())
+        return probabilities.argmax(dim=-1, keepdim=True)
+
+    monkeypatch.setattr(torch, "multinomial", capture_multinomial)
+    model = TiedSamplingModel()
+    chunks = list(iter_reply_chunks(
+        model,
+        ByteTokenizer(),
+        [{"role": "user", "content": "Choose a token"}],
+        max_new_tokens=1,
+        temperature=1.0,
+        top_k=1,
+        top_p=1.0,
+    ))
+    assert len("".join(chunks)) == 1
+    assert observed_support == [1]
+    assert model.training is True
+
+
+def test_chat_sampling_rejects_top_k_above_model_vocabulary():
+    model = ScriptedModel("x")
+    with pytest.raises(ValueError, match="cannot exceed"):
+        list(iter_reply_chunks(
+            model,
+            ByteTokenizer(),
+            [{"role": "user", "content": "Try a token"}],
+            max_new_tokens=1,
+            temperature=1.0,
+            top_k=257,
+            top_p=1.0,
+        ))
+
+
 def test_top_p_keeps_minimum_prefix_covering_probability():
     logits = torch.tensor([[4.0, 3.0, 2.0, 1.0]])
     filtered = _apply_top_p(logits, 0.7)
