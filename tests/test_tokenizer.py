@@ -71,6 +71,46 @@ def test_tokenizer_save_load_round_trip(tmp_path):
     assert loaded.decode(loaded.encode(text)) == text
 
 
+def test_reserved_eos_token_is_saved_loaded_and_hidden_from_decoded_text(tmp_path):
+    text = "EOS round-trip café 東京 🙂 " * 20
+    tokenizer = BPETokenizer()
+    tokenizer.train(text, vocab_size=320)
+    base_vocab_size = len(tokenizer.vocab)
+
+    eos_id = tokenizer.add_special_token("<|endoftext|>")
+    assert eos_id == base_vocab_size
+    assert tokenizer.eos_token_id == eos_id
+    assert len(tokenizer) == base_vocab_size + 1
+    encoded = tokenizer.encode(text) + [eos_id]
+    assert tokenizer.decode(encoded) == text
+
+    path = tmp_path / "tokenizer-with-eos.json"
+    tokenizer.save(str(path))
+    loaded = BPETokenizer.load(str(path))
+    assert loaded.eos_token_id == eos_id
+    assert len(loaded) == base_vocab_size + 1
+    assert loaded.decode(loaded.encode(text) + [loaded.eos_token_id]) == text
+
+
+def test_legacy_tokenizer_without_special_token_metadata_still_loads(tmp_path):
+    text = "legacy tokenizer remains compatible " * 20
+    tokenizer = BPETokenizer()
+    tokenizer.train(text, vocab_size=300)
+    path = tmp_path / "legacy-tokenizer.json"
+    tokenizer.save(str(path))
+
+    import json
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("special_tokens", None)
+    payload.pop("total_vocab_size", None)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    loaded = BPETokenizer.load(str(path))
+    assert loaded.eos_token_id is None
+    assert len(loaded) == len(tokenizer.vocab)
+    assert loaded.decode(loaded.encode(text)) == text
+
+
 def test_unknown_unicode_bytes_round_trip():
     text = "नमस्ते, مرحبا, こんにちは, 🙂"
     tokenizer = BPETokenizer()
