@@ -104,9 +104,16 @@ def _rank_value(row: Mapping[str, Any]) -> float:
 
 
 def _path_score(path: list[Mapping[str, Any]]) -> tuple[Any, ...]:
+    ranks = tuple(_rank_value(row) for row in path[1:])
+    mean_rank = (
+        sum(ranks) / len(ranks)
+        if ranks
+        else math.inf
+    )
     return (
-        tuple(_rank_value(row) for row in path[1:]),
+        mean_rank,
         -len(path),
+        ranks,
         tuple(str(row.get("message_id") or "") for row in path),
     )
 
