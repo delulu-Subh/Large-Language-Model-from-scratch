@@ -458,3 +458,59 @@ def test_gpt_generate_uses_kv_cache_in_eval_mode(monkeypatch):
     assert calls == [3, 1, 1]
     assert forward_calls == [3, 1, 1]
 
+
+def test_single_batch_overfit_confirms_gradient_flow_and_optimizer_updates(
+    preserve_global_rng_state,
+):
+    """A small GPT must learn a fixed batch before large training is trusted."""
+    torch.manual_seed(42)
+    config = GPTConfig(
+        vocab_size=64,
+        block_size=32,
+        n_layer=2,
+        n_head=4,
+        n_embd=32,
+        dropout=0.0,
+    )
+    model = GPT(config)
+    model.train()
+
+    inputs = torch.randint(0, config.vocab_size, (4, 16))
+    targets = torch.roll(inputs, shifts=-1, dims=1)
+    optimizer = model.configure_optimizer(
+        learning_rate=1e-2,
+        weight_decay=0.0,
+    )
+
+    with torch.no_grad():
+        _, initial_loss = model(inputs, targets=targets)
+    assert initial_loss is not None and torch.isfinite(initial_loss)
+
+    for _ in range(400):
+        optimizer.zero_grad(set_to_none=True)
+        _, loss = model(inputs, targets=targets)
+        assert loss is not None and torch.isfinite(loss)
+
+        loss.backward()
+        gradients = [
+            parameter.grad
+            for parameter in model.parameters()
+            if parameter.grad is not None
+        ]
+        assert gradients
+        assert all(torch.isfinite(gradient).all() for gradient in gradients)
+
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            1.0,
+            error_if_nonfinite=True,
+        )
+        optimizer.step()
+
+    with torch.no_grad():
+        _, final_loss = model(inputs, targets=targets)
+
+    assert final_loss is not None and torch.isfinite(final_loss)
+    assert final_loss.item() < initial_loss.item() * 0.1
+    assert model.transformer["wte"].weight is model.lm_head.weight
+
