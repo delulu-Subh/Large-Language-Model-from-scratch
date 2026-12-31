@@ -435,6 +435,24 @@ def estimate_loss(model: GPT, device: str) -> dict[str, float]:
         model.train(was_training)
 
 
+@torch.no_grad()
+def estimate_test_loss(model: GPT, device: str) -> float:
+    """Evaluate only the independent test documents after training completes."""
+    was_training = model.training
+    model.eval()
+    try:
+        losses = torch.zeros(EVAL_ITERS)
+        for index in range(EVAL_ITERS):
+            x, y = get_batch("test", device)
+            _, loss = model(x, targets=y)
+            if loss is None or not torch.isfinite(loss).all():
+                raise RuntimeError("test loss became non-finite during evaluation")
+            losses[index] = loss.item()
+        return losses.mean().item()
+    finally:
+        model.train(was_training)
+
+
 # ===========================================================================
 # 5. CHECKPOINTS
 # ===========================================================================
@@ -1096,6 +1114,7 @@ def train(resume: bool = False) -> None:
     # there is no matching evaluation at the next step, so retain post-eval RNG.
     final_evaluation_rng_state = capture_rng_state()
     losses = estimate_loss(model, DEVICE)
+    test_loss = estimate_test_loss(model, DEVICE)
     final_checkpoint_rng_state = (
         final_evaluation_rng_state
         if (
@@ -1108,7 +1127,8 @@ def train(resume: bool = False) -> None:
     print("\nTraining complete.")
     print(
         f"Final train loss: {losses['train']:.4f} | "
-        f"Final val loss: {losses['val']:.4f}"
+        f"Final val loss: {losses['val']:.4f} | "
+        f"Independent test loss: {test_loss:.4f}"
     )
 
     best_val_loss = min(best_val_loss, losses["val"])
