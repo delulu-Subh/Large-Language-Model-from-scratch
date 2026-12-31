@@ -1,0 +1,2 @@
+# Optional dependency used only by prepare_oasst1.py and download_data.py
+datasets>=3.0.0,<5.0.0

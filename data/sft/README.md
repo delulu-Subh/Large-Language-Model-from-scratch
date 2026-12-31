@@ -14,6 +14,26 @@ verify.
 The trainer splits at the conversation level and masks system/user tokens from
 the loss. It learns from assistant content and the assistant end-of-turn marker.
 
+## Optional reviewed dataset importer
+
+The repository includes `prepare_oasst1.py` for a reproducible English SFT
+subset from [OpenAssistant OASST1](https://huggingface.co/datasets/OpenAssistant/oasst1).
+The upstream dataset card declares Apache-2.0 and describes human-generated,
+human-annotated conversation trees. The importer pins an upstream revision,
+keeps reviewed English messages marked ready for export, excludes deleted
+messages and positive spam/PII/inappropriate-content flags, and picks one
+best-ranked complete assistant path per tree to avoid sibling-answer leakage
+across the SFT trainer's train/validation split.
+
+Install its optional dependency and prepare a 5,000-conversation subset:
+
+    python -m pip install -r requirements-data.txt
+    python prepare_oasst1.py --max-conversations 5000 --output data/sft/train.jsonl
+
+The JSONL file is intentionally ignored by Git. Preserve its source metadata,
+inspect the data before training, and follow the upstream license and
+attribution terms.
+
 SFT writes the best validation checkpoint atomically. A hidden recovery
 sidecar beside the output stores the latest evaluated model, optimizer and
 random-number-generator state, even when validation does not improve. To

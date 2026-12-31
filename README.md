@@ -117,7 +117,16 @@ usefulness.
 
 See data/sft/README.md. Each JSONL row contains one conversation with system,
 user, and assistant messages. Use high-quality, diverse, properly licensed
-data and preserve its provenance.
+data and preserve its provenance. A reviewed English subset of OpenAssistant
+OASST1 can be prepared with the included importer (Apache-2.0 dataset):
+
+    python -m pip install -r requirements-data.txt
+    python prepare_oasst1.py --max-conversations 5000 --output data/sft/train.jsonl
+
+The importer filters deleted, unreviewed, non-English, and flagged messages;
+selects one best-ranked complete path per conversation tree; and records
+source revision and license metadata in each JSONL row. Review the resulting
+data before training; automated labels do not replace human inspection.
 
 Run a short smoke test first, then scale training:
 
