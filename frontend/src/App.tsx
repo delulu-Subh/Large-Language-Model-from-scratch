@@ -337,6 +337,7 @@ export default function App() {
     }
     const assistantId = newId();
     setEditingMessageId(null);
+    let requestAccepted = false;
 
     try {
       if (!conversationId && !editId) {
@@ -387,6 +388,7 @@ export default function App() {
         }
       );
       if (!response.ok) throw new Error(await readError(response));
+      requestAccepted = true;
       if (!response.body) throw new Error("Streaming is not available in this browser.");
 
       const reader = response.body.getReader();
@@ -440,6 +442,12 @@ export default function App() {
         setError(streamError);
       }
     } catch (reason) {
+      if (!requestAccepted) {
+        // Restore the draft when the server never accepted the request; the
+        // final history refresh cannot contain an unpersisted optimistic turn.
+        setInput(content);
+        if (editId) setEditingMessageId(editId);
+      }
       if (reason instanceof DOMException && reason.name === "AbortError") {
         setError("Generation stopped.");
       } else {
