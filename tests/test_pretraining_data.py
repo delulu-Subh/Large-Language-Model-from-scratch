@@ -891,3 +891,43 @@ def test_pretraining_best_checkpoint_is_not_overwritten_by_worse_resume_state(
     assert metadata["step"] == 3
     assert metadata["training"]["method"] == "causal_lm_pretraining"
     assert loaded.config == config
+
+
+def test_estimate_test_loss_preserves_rng_and_model_mode(monkeypatch):
+    config = train.GPTConfig(
+        vocab_size=64,
+        block_size=16,
+        n_layer=1,
+        n_head=2,
+        n_embd=16,
+        dropout=0.2,
+    )
+    model = train.GPT(config).train()
+    calls = []
+
+    def sampled_test_batch(split, device):
+        assert split == "test"
+        calls.append(split)
+        tokens = torch.randint(0, 64, (2, 8), device=device)
+        return tokens[:, :-1], tokens[:, 1:]
+
+    monkeypatch.setattr(train, "get_batch", sampled_test_batch)
+    torch.manual_seed(731)
+    before = torch.get_rng_state().clone()
+    loss = train.estimate_test_loss(model, "cpu", eval_iters=3)
+
+    assert np.isfinite(loss)
+    assert calls == ["test", "test", "test"]
+    assert model.training is True
+    assert torch.equal(before, torch.get_rng_state())
+
+
+def test_loss_metrics_report_perplexity_and_handle_overflow():
+    assert train._loss_metrics(0.0) == {
+        "cross_entropy": 0.0,
+        "perplexity": 1.0,
+    }
+    assert train._loss_metrics(2.0)["perplexity"] == pytest.approx(np.exp(2.0))
+    assert train._loss_metrics(1000.0)["perplexity"] is None
+
+

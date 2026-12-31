@@ -624,6 +624,99 @@ def estimate_loss(model: GPT, device: str) -> dict[str, float]:
         model.train(was_training)
 
 
+@torch.no_grad()
+def estimate_test_loss(
+    model: GPT,
+    device: str,
+    eval_iters: int | None = None,
+) -> float:
+    """Evaluate the held-out test partition once without advancing RNG state."""
+    iterations = EVAL_ITERS if eval_iters is None else eval_iters
+    if type(iterations) is not int or iterations < 1:
+        raise ValueError("eval_iters must be a positive integer")
+
+    rng_state = capture_rng_state()
+    was_training = model.training
+    model.eval()
+    try:
+        losses = torch.empty(iterations)
+        for index in range(iterations):
+            x, y = get_batch("test", device)
+            _, loss = model(x, targets=y)
+            if loss is None or not torch.isfinite(loss).all():
+                raise RuntimeError("test loss became non-finite during evaluation")
+            losses[index] = loss.item()
+        return float(losses.mean().item())
+    finally:
+        model.train(was_training)
+        restore_rng_state(rng_state)
+
+
+def _loss_metrics(loss: float) -> dict[str, float | None]:
+    """Report cross-entropy and perplexity without emitting non-standard JSON."""
+    try:
+        perplexity = math.exp(loss)
+    except OverflowError:
+        perplexity = None
+    return {"cross_entropy": float(loss), "perplexity": perplexity}
+
+
+def write_test_evaluation_report(
+    losses: Mapping[str, float],
+    test_loss: float,
+) -> Path:
+    """Write a final held-out evaluation report beside the trained checkpoint."""
+    with open(MANIFEST_FILE, "r", encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    signature = manifest["signature"]
+    test_split = manifest["splits"]["test"]
+
+    checkpoint_path = Path(CHECKPOINT_PATH).expanduser().resolve()
+    report_path = checkpoint_path.with_name(
+        f"{checkpoint_path.stem}.test-evaluation.json"
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = report_path.with_suffix(report_path.suffix + ".tmp")
+    report = {
+        "schema_version": 1,
+        "checkpoint": str(checkpoint_path),
+        "checkpoint_sha256": sha256_file(str(checkpoint_path)),
+        "tokenizer": os.path.abspath(TOKENIZER_FILE),
+        "tokenizer_sha256": sha256_file(TOKENIZER_FILE),
+        "training_step": MAX_ITERS,
+        "evaluation_iterations": EVAL_ITERS,
+        "source_sha256": signature["source_sha256"],
+        "document_split_policy": signature["document_split"],
+        "metrics": {
+            "train": _loss_metrics(losses["train"]),
+            "validation": _loss_metrics(losses["val"]),
+            "test": _loss_metrics(test_loss),
+        },
+        "test_data": {
+            "tokens": int(test_split["tokens"]),
+            "documents": int(test_split["documents"]),
+            "indexed_documents": int(test_split["indexed_documents"]),
+            "token_file_sha256": test_split["sha256"],
+            "index_file_sha256": test_split["index_sha256"],
+        },
+        "test_evaluation_policy": (
+            "Final evaluation after training; the test partition is not sampled "
+            "for gradient updates or checkpoint selection."
+        ),
+    }
+    try:
+        with open(temporary_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, sort_keys=True, allow_nan=False)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, report_path)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    return report_path
+
+
 # ===========================================================================
 # 5. CHECKPOINTS
 # ===========================================================================
@@ -1307,6 +1400,16 @@ def train(resume: bool = False) -> None:
         rng_state=final_checkpoint_rng_state,
         best_val_loss=best_val_loss,
     )
+
+    # The held-out partition is evaluated once after optimization and never
+    # participates in validation-based checkpoint selection or gradient steps.
+    test_loss = estimate_test_loss(model, DEVICE)
+    report_path = write_test_evaluation_report(losses, test_loss)
+    print(
+        f"Final held-out test loss: {test_loss:.4f} | "
+        f"test perplexity: {_loss_metrics(test_loss)['perplexity']:.4f}"
+    )
+    print(f"Final test report: {report_path}")
 
 
 # ===========================================================================
