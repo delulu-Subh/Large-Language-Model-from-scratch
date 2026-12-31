@@ -2,7 +2,7 @@
 generate.py  —  Text Generation (Inference) for the GPT Language Model
 =======================================================================
 What this file does:
-  1. Loads a trained model from checkpoint.pt
+  1. Loads a trained model from the bundled checkpoint_50mb.pt
   2. Loads the tokenizer from tokenizer.json
   3. Takes a text prompt from you
   4. Generates new text token-by-token using the model
@@ -46,7 +46,7 @@ from checkpoint_utils import (
 # DEFAULT SETTINGS  —  change these or override via command-line flags
 # ===========================================================================
 
-CHECKPOINT_PATH = "checkpoint.pt"    # trained model weights
+CHECKPOINT_PATH = "checkpoint_50mb.pt"    # bundled trained model weights
 TOKENIZER_FILE  = "tokenizer.json"   # saved tokenizer vocabulary
 MAX_NEW_TOKENS  = 200                # how many tokens to generate
 TEMPERATURE     = 1.0                # creativity knob (see below)
