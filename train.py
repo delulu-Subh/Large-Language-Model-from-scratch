@@ -27,17 +27,22 @@ from checkpoint_utils import (
     validate_tokenizer_checkpoint,
 )
 from config import Config, build_arg_parser, get_config
+from pretraining_data import SPLIT_ALGORITHM, training_text_sample, write_token_splits
 
 
 # ===========================================================================
 # 0. HYPERPARAMETERS
 # ===========================================================================
 
-DATA_FILE = "data/input.txt"
+DATA_FILE = "data/input.jsonl"
 TOKENIZER_FILE = "tokenizer.json"
 TRAIN_BIN = "data/train.bin"
 VAL_BIN = "data/val.bin"
+TEST_BIN = "data/test.bin"
+TRAIN_SPLIT = 0.8
 VAL_SPLIT = 0.1
+TEST_SPLIT = 0.1
+EOS_TOKEN = "<|endoftext|>"
 CHECKPOINT_PATH = "checkpoint.pt"
 MANIFEST_FILE = "data/pretraining_manifest.json"
 
@@ -104,13 +109,16 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
     source = os.stat(DATA_FILE)
     tokenizer_stat = os.stat(tokenizer_path)
     return {
-        "format_version": 4,
+        "format_version": 5,
         "source_path": os.path.abspath(DATA_FILE),
         "source_size_bytes": source.st_size,
         "source_mtime_ns": source.st_mtime_ns,
         "source_sha256": _sha256_file(DATA_FILE),
         "max_data_chars": MAX_DATA_CHARS,
+        "split_algorithm": SPLIT_ALGORITHM,
+        "train_split": TRAIN_SPLIT,
         "val_split": VAL_SPLIT,
+        "test_split": TEST_SPLIT,
         "block_size": BLOCK_SIZE,
         "tokenizer_path": os.path.abspath(tokenizer_path),
         "tokenizer_size_bytes": tokenizer_stat.st_size,
@@ -145,7 +153,7 @@ def _copy_exact(source_path: str, destination_path: str, byte_count: int) -> Non
 
 def apply_config(config: Config, device: str | None = None) -> None:
     """Apply a validated Config object to the existing training pipeline."""
-    global DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, CHECKPOINT_PATH
+    global DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, TEST_BIN, CHECKPOINT_PATH
     global MANIFEST_FILE, TOKENIZER_VOCAB_SIZE, VAL_SPLIT, BLOCK_SIZE
     global N_LAYER, N_HEAD, N_EMBD, DROPOUT, BIAS, BATCH_SIZE, MAX_ITERS
     global LEARNING_RATE, WEIGHT_DECAY, BETA1, BETA2, GRAD_CLIP
@@ -159,6 +167,7 @@ def apply_config(config: Config, device: str | None = None) -> None:
     TOKENIZER_FILE = config.paths.tokenizer
     TRAIN_BIN = config.paths.train_bin
     VAL_BIN = config.paths.val_bin
+    TEST_BIN = config.paths.test_bin
     CHECKPOINT_PATH = config.paths.checkpoint
     MANIFEST_FILE = os.path.join(config.paths.data_dir, "pretraining_manifest.json")
 
@@ -199,197 +208,135 @@ def apply_config(config: Config, device: str | None = None) -> None:
 
 
 def prepare_data() -> int:
-    """Prepare BPE token files using bounded memory and a verifiable cache key."""
+    """Build bounded-memory, document-level train/validation/test token files."""
     global TOKENIZER_VOCAB_SIZE
-    for path in (DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, MANIFEST_FILE):
+    for path in (
+        DATA_FILE, TOKENIZER_FILE, TRAIN_BIN, VAL_BIN, TEST_BIN, MANIFEST_FILE
+    ):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
 
     if not os.path.exists(DATA_FILE):
-        raise FileNotFoundError(f"Dataset not found: {DATA_FILE}")
+        raise FileNotFoundError(
+            f"Dataset not found: {DATA_FILE}. Pretraining input must be JSONL "
+            "with one complete document per line and stable 'id' and 'text' fields."
+        )
 
     tokenizer_was_present = os.path.exists(TOKENIZER_FILE)
     if tokenizer_was_present:
         print(f"Loading tokenizer from {TOKENIZER_FILE} ...")
         tok = BPETokenizer.load(TOKENIZER_FILE)
+        if len(tok.vocab) != TOKENIZER_VOCAB_SIZE:
+            raise ValueError(
+                f"Existing tokenizer has {len(tok.vocab)} byte-BPE tokens, but "
+                f"the selected configuration requests {TOKENIZER_VOCAB_SIZE}. "
+                "Use the matching vocabulary size or a new --tokenizer path."
+            )
     else:
-        print("No tokenizer found - training a new one ...")
-        with open(DATA_FILE, "r", encoding="utf-8") as source:
-            text = source.read(TOKENIZER_SAMPLE_SIZE)
-
-        print(f"Training tokenizer on sample ({len(text) / 1_000_000:.2f} million characters)")
+        print("No tokenizer found - training a new tokenizer on training documents only ...")
+        sample_text = training_text_sample(
+            DATA_FILE,
+            max_chars=TOKENIZER_SAMPLE_SIZE,
+            max_data_chars=MAX_DATA_CHARS,
+        )
+        print(
+            f"Training tokenizer on training-only sample "
+            f"({len(sample_text) / 1_000_000:.2f} million characters)"
+        )
         tok = BPETokenizer()
-        tok.train(text, vocab_size=TOKENIZER_VOCAB_SIZE, verbose=False)
-        tok.save(TOKENIZER_FILE)
-        del text
+        tok.train(sample_text, vocab_size=TOKENIZER_VOCAB_SIZE, verbose=False)
+        del sample_text
+        if len(tok.vocab) != TOKENIZER_VOCAB_SIZE:
+            print(
+                f"Warning: the corpus produced {len(tok.vocab)} byte-BPE tokens, "
+                f"fewer than the requested {TOKENIZER_VOCAB_SIZE}."
+            )
+            TOKENIZER_VOCAB_SIZE = len(tok.vocab)
+            if ACTIVE_CONFIG is not None:
+                ACTIVE_CONFIG["model"]["vocab_size"] = len(tok.vocab)
+
+    eos_token_id = tok.eos_token_id
+    if eos_token_id is None:
+        eos_token_id = tok.add_special_token(EOS_TOKEN)
+    tok.save(TOKENIZER_FILE)
 
     vocab_size = len(tok)
-    if tokenizer_was_present and vocab_size != TOKENIZER_VOCAB_SIZE:
-        raise ValueError(
-            f"Existing tokenizer has {vocab_size} tokens, but the selected "
-            f"configuration requests {TOKENIZER_VOCAB_SIZE}. Use the matching "
-            "vocabulary size or choose a new --tokenizer path to train a new tokenizer."
-        )
-    if not tokenizer_was_present and vocab_size != TOKENIZER_VOCAB_SIZE:
-        print(
-            f"Warning: the corpus produced {vocab_size} tokens, fewer than the "
-            f"requested {TOKENIZER_VOCAB_SIZE}. The model will use the actual size."
-        )
-        TOKENIZER_VOCAB_SIZE = vocab_size
-        if ACTIVE_CONFIG is not None:
-            ACTIVE_CONFIG["model"]["vocab_size"] = vocab_size
     if vocab_size > np.iinfo(np.uint16).max + 1:
         raise ValueError(
             f"Vocabulary size {vocab_size} exceeds uint16 token storage capacity"
         )
+    if not (
+        0.0 < TRAIN_SPLIT < 1.0
+        and 0.0 < VAL_SPLIT < 1.0
+        and 0.0 < TEST_SPLIT < 1.0
+        and math.isclose(TRAIN_SPLIT + VAL_SPLIT + TEST_SPLIT, 1.0)
+    ):
+        raise ValueError("Train, validation, and test split fractions must sum to 1")
 
     signature = _cache_signature(TOKENIZER_FILE, vocab_size)
+    signature["eos_token_id"] = eos_token_id
+    token_paths = {"train": TRAIN_BIN, "val": VAL_BIN, "test": TEST_BIN}
     if (
-        os.path.isfile(TRAIN_BIN)
-        and os.path.isfile(VAL_BIN)
+        all(os.path.isfile(path) for path in token_paths.values())
         and os.path.isfile(MANIFEST_FILE)
     ):
         try:
             with open(MANIFEST_FILE, "r", encoding="utf-8") as manifest_file:
                 manifest = json.load(manifest_file)
-            train_tokens = int(manifest["train_tokens"])
-            val_tokens = int(manifest["val_tokens"])
-            cache_valid = (
-                manifest.get("signature") == signature
-                and os.path.getsize(TRAIN_BIN) == train_tokens * 2
-                and os.path.getsize(VAL_BIN) == val_tokens * 2
-                and manifest.get("train_sha256") == _sha256_file(TRAIN_BIN)
-                and manifest.get("val_sha256") == _sha256_file(VAL_BIN)
-                and train_tokens > BLOCK_SIZE
-                and val_tokens > BLOCK_SIZE
-            )
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-            cache_valid = False
-
-        if cache_valid:
-            print("Token cache matches the dataset, tokenizer, and training settings.")
-            return vocab_size
-
-    print(f"Tokenising {DATA_FILE} in bounded-memory chunks ...")
-    temporary_tokens = TRAIN_BIN + ".all.tmp"
-    train_temporary = TRAIN_BIN + ".tmp"
-    val_temporary = VAL_BIN + ".tmp"
-    manifest_temporary = MANIFEST_FILE + ".tmp"
-    chunk_size = TOKENIZE_CHUNK_CHARS
-    total_chars = 0
-    token_count = 0
-
-    try:
-        with open(DATA_FILE, "r", encoding="utf-8") as source, open(
-            temporary_tokens, "wb"
-        ) as output:
-            carry = b""
-            max_token_bytes = max(
-                (len(token_bytes) for token_bytes in tok.vocab.values()),
-                default=1,
-            )
-
-            while total_chars < MAX_DATA_CHARS:
-                remaining = MAX_DATA_CHARS - total_chars
-                text = source.read(min(chunk_size, remaining))
-                total_chars += len(text)
-                final_chunk = not text or total_chars >= MAX_DATA_CHARS
-                chunk_bytes = carry + text.encode("utf-8")
-
-                # A future token can begin anywhere in the trailing
-                # max_token_bytes raw bytes and still extend into the next
-                # chunk. Keep that full suffix undecided; emit only tokens
-                # ending before the safe boundary. At EOF (or the configured
-                # corpus limit), flush every remaining token. This matches
-                # one full-corpus encode even for a maximum-length merge.
-                encoded_ids = tok.encode_bytes(chunk_bytes)
-                if final_chunk:
-                    ids = encoded_ids
-                    carry = b""
-                else:
-                    safe_end = max(0, len(chunk_bytes) - max_token_bytes)
-                    consumed_bytes = 0
-                    emit_count = 0
-                    for token_id in encoded_ids:
-                        token_length = len(tok.vocab[token_id])
-                        if consumed_bytes + token_length > safe_end:
-                            break
-                        consumed_bytes += token_length
-                        emit_count += 1
-                    ids = encoded_ids[:emit_count]
-                    carry = chunk_bytes[consumed_bytes:]
-
-                if ids:
-                    np.asarray(ids, dtype=np.uint16).tofile(output)
-                    token_count += len(ids)
-
-                print(
-                    f"  encoded {total_chars:,} characters "
-                    f"({token_count:,} tokens)",
-                    end="\r",
-                    flush=True,
+            split_metadata = manifest["splits"]
+            cache_valid = manifest.get("signature") == signature
+            for split, path in token_paths.items():
+                tokens = int(split_metadata[split]["tokens"])
+                cache_valid = cache_valid and (
+                    os.path.getsize(path) == tokens * 2
+                    and manifest.get(f"{split}_sha256") == _sha256_file(path)
+                    and tokens > BLOCK_SIZE
                 )
-                if final_chunk:
-                    break
+            if cache_valid:
+                print(
+                    "Token cache matches the JSONL source, tokenizer, EOS token, "
+                    "document split algorithm, and all three token files."
+                )
+                return vocab_size
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            pass
 
-        if token_count <= 2 * (BLOCK_SIZE + 1):
-            raise ValueError(
-                f"Dataset produced only {token_count} tokens; need enough data "
-                f"for train and validation splits of more than {BLOCK_SIZE + 1} tokens"
-            )
+    print(f"Tokenising complete JSONL documents from {DATA_FILE} ...")
+    clear_batch_cache()
+    # The manifest is the commit marker for all three files. Remove it before
+    # replacing the first file so an interrupted update cannot look complete.
+    if os.path.exists(MANIFEST_FILE):
+        os.remove(MANIFEST_FILE)
 
-        if not 0.0 < VAL_SPLIT < 1.0:
-            raise ValueError("VAL_SPLIT must be between 0 and 1")
-        split_at = int(token_count * (1 - VAL_SPLIT))
-        train_tokens = split_at
-        val_tokens = token_count - split_at
-        if train_tokens < BLOCK_SIZE + 1 or val_tokens < BLOCK_SIZE + 1:
-            raise ValueError(
-                "The selected validation split leaves too few tokens in one "
-                "partition for the configured block size."
-            )
-        _copy_exact(temporary_tokens, train_temporary, train_tokens * 2)
-        _copy_exact(
-            temporary_tokens,
-            val_temporary,
-            val_tokens * 2,
-        )
+    split_stats = write_token_splits(
+        DATA_FILE,
+        tok,
+        TRAIN_BIN,
+        VAL_BIN,
+        TEST_BIN,
+        eos_token_id=eos_token_id,
+        block_size=BLOCK_SIZE,
+        max_data_chars=MAX_DATA_CHARS,
+    )
+    manifest = {"signature": signature, **split_stats}
+    for split, path in token_paths.items():
+        manifest[f"{split}_sha256"] = _sha256_file(path)
 
-        # Release mapped files before replacement; Windows otherwise refuses
-        # to replace a file while its memory map is still open.
-        clear_batch_cache()
-        # A manifest is the commit marker for the train/validation pair.
-        # Remove the old marker before replacing either file so an interrupted
-        # two-file replacement can never be mistaken for a complete cache.
-        if os.path.exists(MANIFEST_FILE):
-            os.remove(MANIFEST_FILE)
-        os.replace(train_temporary, TRAIN_BIN)
-        os.replace(val_temporary, VAL_BIN)
-
-        manifest = {
-            "signature": signature,
-            "source_characters_encoded": total_chars,
-            "total_tokens": token_count,
-            "train_tokens": train_tokens,
-            "val_tokens": val_tokens,
-            "train_sha256": _sha256_file(TRAIN_BIN),
-            "val_sha256": _sha256_file(VAL_BIN),
-        }
+    manifest_temporary = MANIFEST_FILE + ".tmp"
+    try:
         with open(manifest_temporary, "w", encoding="utf-8") as manifest_file:
             json.dump(manifest, manifest_file, indent=2)
+            manifest_file.flush()
+            os.fsync(manifest_file.fileno())
         os.replace(manifest_temporary, MANIFEST_FILE)
-
-        print(f"\n  Train: {train_tokens:,} tokens -> {TRAIN_BIN}")
-        print(f"  Val  : {val_tokens:,} tokens -> {VAL_BIN}")
     finally:
-        for temporary_path in (
-            temporary_tokens,
-            train_temporary,
-            val_temporary,
-            manifest_temporary,
-        ):
-            if os.path.exists(temporary_path):
-                os.remove(temporary_path)
+        if os.path.exists(manifest_temporary):
+            os.remove(manifest_temporary)
 
+    for split, split_info in split_stats["splits"].items():
+        print(
+            f"  {split}: {split_info['documents']:,} documents, "
+            f"{split_info['tokens']:,} tokens -> {token_paths[split]}"
+        )
     clear_batch_cache()
     return vocab_size
 
@@ -398,10 +345,14 @@ def prepare_data() -> int:
 # ===========================================================================
 
 def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
-    if split not in {"train", "val"}:
-        raise ValueError("split must be 'train' or 'val'")
+    if split not in {"train", "val", "test"}:
+        raise ValueError("split must be 'train', 'val', or 'test'")
 
-    path = os.path.abspath(TRAIN_BIN if split == "train" else VAL_BIN)
+    path = os.path.abspath({
+        "train": TRAIN_BIN,
+        "val": VAL_BIN,
+        "test": TEST_BIN,
+    }[split])
     if path not in _DATA_CACHE:
         if not os.path.isfile(path):
             raise FileNotFoundError(f"Token file not found: {path}")
