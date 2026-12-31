@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -6,10 +8,8 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent
 } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeHighlight from "rehype-highlight";
-import "highlight.js/styles/github-dark.css";
+
+const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
 
 type Conversation = {
   id: string;
@@ -1020,12 +1020,9 @@ export default function App() {
                       {message.role === "assistant" && !message.content && loading ? (
                         <div className="typing-indicator"><i /><i /><i /></div>
                       ) : message.role === "assistant" ? (
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
-                          rehypePlugins={[rehypeHighlight]}
-                        >
-                          {message.content}
-                        </ReactMarkdown>
+                        <Suspense fallback={<p>{message.content}</p>}>
+                          <MarkdownMessage content={message.content} />
+                        </Suspense>
                       ) : (
                         <p>{message.content}</p>
                       )}
