@@ -8,6 +8,7 @@ on:
       - ".github/workflows/acceptance.yml"
       - ".github/workflows/train-sft.yml"
       - "scripts/browser_acceptance.py"
+      - "scripts/model_quality_gate.py"
       - "prepare_oasst1_corpus.py"
       - "Dockerfile"
       - "api/**"
@@ -135,7 +136,18 @@ jobs:
             minigpt:acceptance
 
       - name: Exercise trained model through the browser and restart the container
+        id: browser_acceptance
         run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --tokenizer artifacts/minigpt-tokenizer.json --output artifacts/browser-acceptance.json
+
+      - name: Enforce held-out assistant quality gate
+        if: always()
+        run: |
+          test -s artifacts/sft-evaluation-report.json
+          test -s artifacts/repetition-diagnostics.json
+          python scripts/model_quality_gate.py \
+            --evaluation-report artifacts/sft-evaluation-report.json \
+            --repetition-report artifacts/repetition-diagnostics.json \
+            --output artifacts/quality-gate.json
 
       - name: Capture container logs on acceptance failure
         if: failure()
@@ -156,6 +168,7 @@ jobs:
             artifacts/pre-sft-evaluation-report.json
             artifacts/sft-evaluation-report.json
             artifacts/repetition-diagnostics.json
+            artifacts/quality-gate.json
             artifacts/metric-comparison.json
             artifacts/oasst1-pretraining-preparation.json
             artifacts/oasst1-train-preparation.json
