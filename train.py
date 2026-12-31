@@ -27,7 +27,12 @@ from checkpoint_utils import (
     validate_tokenizer_checkpoint,
 )
 from config import Config, build_arg_parser, get_config
-from pretraining_data import SPLIT_ALGORITHM, training_text_sample, write_token_splits
+from pretraining_data import (
+    SPLIT_ALGORITHM,
+    TOKEN_LAYOUT,
+    training_text_sample,
+    write_token_splits,
+)
 
 
 # ===========================================================================
@@ -46,8 +51,9 @@ EOS_TOKEN = "<|endoftext|>"
 CHECKPOINT_PATH = "checkpoint.pt"
 MANIFEST_FILE = "data/pretraining_manifest.json"
 
-# Memory-mapped token arrays are opened once per process, not once per batch.
+# Memory-mapped token arrays and document ranges are cached per process.
 _DATA_CACHE: dict[str, np.memmap] = {}
+_DOCUMENT_CACHE: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
 # Tokenizer settings
 TOKENIZER_SAMPLE_SIZE = 1_000_000
@@ -108,13 +114,14 @@ def _cache_signature(tokenizer_path: str, vocab_size: int) -> dict:
     source = os.stat(DATA_FILE)
     tokenizer_stat = os.stat(tokenizer_path)
     return {
-        "format_version": 5,
+        "format_version": 6,
         "source_path": os.path.abspath(DATA_FILE),
         "source_size_bytes": source.st_size,
         "source_mtime_ns": source.st_mtime_ns,
         "source_sha256": _sha256_file(DATA_FILE),
         "max_data_chars": MAX_DATA_CHARS,
         "split_algorithm": SPLIT_ALGORITHM,
+        "token_layout": TOKEN_LAYOUT,
         "train_split": TRAIN_SPLIT,
         "val_split": VAL_SPLIT,
         "test_split": TEST_SPLIT,
@@ -135,6 +142,7 @@ def clear_batch_cache() -> None:
         if memory_map is not None and not memory_map.closed:
             memory_map.close()
     _DATA_CACHE.clear()
+    _DOCUMENT_CACHE.clear()
 
 
 def apply_config(config: Config, device: str | None = None) -> None:
@@ -292,11 +300,13 @@ def prepare_data() -> int:
             split_metadata = manifest["splits"]
             cache_valid = manifest.get("signature") == signature
             for split, path in token_paths.items():
-                tokens = int(split_metadata[split]["tokens"])
+                metadata = split_metadata[split]
+                tokens = int(metadata["tokens"])
+                ranges_valid = _valid_document_ranges(metadata, tokens)
                 cache_valid = cache_valid and (
                     os.path.getsize(path) == tokens * 2
                     and manifest.get(f"{split}_sha256") == _sha256_file(path)
-                    and tokens > BLOCK_SIZE
+                    and ranges_valid
                 )
             if cache_valid:
                 print(
@@ -353,7 +363,81 @@ def prepare_data() -> int:
 # 2. BATCH SAMPLER
 # ===========================================================================
 
+def _valid_document_ranges(metadata: dict, token_count: int) -> bool:
+    """Validate contiguous document offsets against a flattened token file."""
+    if not isinstance(metadata, dict):
+        return False
+    documents = metadata.get("documents")
+    ranges = metadata.get("ranges")
+    if (
+        type(documents) is not int
+        or documents < 1
+        or not isinstance(ranges, list)
+        or len(ranges) != documents
+        or type(token_count) is not int
+        or token_count < 2
+    ):
+        return False
+
+    expected_offset = 0
+    valid_starts = 0
+    for item in ranges:
+        if not isinstance(item, dict):
+            return False
+        offset = item.get("offset")
+        length = item.get("length")
+        document_id = item.get("id")
+        if (
+            not isinstance(document_id, str)
+            or not document_id
+            or type(offset) is not int
+            or type(length) is not int
+            or length < 2
+            or offset != expected_offset
+        ):
+            return False
+        expected_offset += length
+        valid_starts += length - 1
+    return expected_offset == token_count and valid_starts > 0
+
+
+def _load_document_sampling_index(
+    split: str,
+    token_path: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Load compact per-document offsets and cumulative valid-start counts."""
+    if token_path not in _DOCUMENT_CACHE:
+        with open(MANIFEST_FILE, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        metadata = manifest.get("splits", {}).get(split)
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Pretraining manifest has no {split!r} split metadata")
+        ranges = metadata.get("ranges")
+        token_count = int(metadata.get("tokens", -1))
+        if not _valid_document_ranges(metadata, token_count):
+            raise ValueError(
+                f"Pretraining manifest contains invalid {split!r} document ranges"
+            )
+
+        offsets = np.asarray(
+            [item["offset"] for item in ranges],
+            dtype=np.int64,
+        )
+        lengths = np.asarray(
+            [item["length"] for item in ranges],
+            dtype=np.int64,
+        )
+        cumulative_starts = np.cumsum(lengths - 1, dtype=np.int64)
+        _DOCUMENT_CACHE[token_path] = (
+            offsets,
+            lengths,
+            cumulative_starts,
+        )
+    return _DOCUMENT_CACHE[token_path]
+
+
 def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
+    """Sample causal blocks without crossing document boundaries."""
     if split not in {"train", "val", "test"}:
         raise ValueError("split must be 'train', 'val', or 'test'")
 
@@ -368,23 +452,51 @@ def get_batch(split: str, device: str) -> tuple[torch.Tensor, torch.Tensor]:
         _DATA_CACHE[path] = np.memmap(path, dtype=np.uint16, mode="r")
     data = _DATA_CACHE[path]
 
-    if len(data) < BLOCK_SIZE + 1:
-        raise ValueError(
-            f"{split} dataset too small. "
-            f"Need at least {BLOCK_SIZE + 1} tokens, found {len(data)}."
-        )
-
-    # One vectorized gather replaces per-row NumPy conversions and torch.stack.
-    # Advanced indexing performs one bounded batch copy from the memory map.
-    starts = torch.randint(
-        0, len(data) - BLOCK_SIZE, (BATCH_SIZE,), dtype=torch.int64
+    offsets, lengths, cumulative_starts = _load_document_sampling_index(
+        split,
+        path,
+    )
+    total_starts = int(cumulative_starts[-1])
+    draws = torch.randint(
+        0,
+        total_starts,
+        (BATCH_SIZE,),
+        dtype=torch.int64,
     ).numpy()
-    offsets = np.arange(BLOCK_SIZE + 1, dtype=np.int64)
-    indices = starts[:, None] + offsets[None, :]
+    document_indices = np.searchsorted(
+        cumulative_starts,
+        draws,
+        side="right",
+    )
+    previous_cumulative = np.zeros_like(cumulative_starts)
+    previous_cumulative[1:] = cumulative_starts[:-1]
+    local_starts = draws - previous_cumulative[document_indices]
+
+    absolute_starts = offsets[document_indices] + local_starts
+    document_ends = offsets[document_indices] + lengths[document_indices]
+    valid_lengths = np.minimum(
+        BLOCK_SIZE,
+        lengths[document_indices] - local_starts - 1,
+    )
+
+    # Gather within each selected document only. Short documents are padded
+    # by repeating their final token; corresponding targets are ignored.
+    positions = np.arange(BLOCK_SIZE + 1, dtype=np.int64)
+    indices = np.minimum(
+        absolute_starts[:, None] + positions[None, :],
+        document_ends[:, None] - 1,
+    )
     batch_array = np.asarray(data[indices], dtype=np.int64)
-    batch_tensor = torch.from_numpy(batch_array)
-    x = batch_tensor[:, :-1]
-    y = batch_tensor[:, 1:]
+    input_array = batch_array[:, :-1].copy()
+    target_array = batch_array[:, 1:].copy()
+    target_mask = (
+        np.arange(BLOCK_SIZE, dtype=np.int64)[None, :]
+        < valid_lengths[:, None]
+    )
+    target_array[~target_mask] = -100
+
+    x = torch.from_numpy(input_array)
+    y = torch.from_numpy(target_array)
 
     if device == "cuda":
         x = x.pin_memory().to(device, non_blocking=True)
