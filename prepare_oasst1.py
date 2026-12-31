@@ -37,9 +37,6 @@ def _has_blocking_label(row: Mapping[str, Any]) -> bool:
         return False
     names = labels.get("name")
     values = labels.get("value")
-    if not isinstance(names, (list, tuple)) or not isinstance(values, (list, tuple)):
-        return False
-
     if isinstance(names, (list, tuple)) and isinstance(values, (list, tuple)):
         for name, value in zip(names, values):
             if name in _BLOCKED_LABELS and _is_positive_flag(value):
