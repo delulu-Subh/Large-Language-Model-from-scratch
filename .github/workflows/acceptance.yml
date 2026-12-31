@@ -113,6 +113,12 @@ jobs:
           python -m pip install "playwright>=1.50,<2"
           python -m playwright install --with-deps chromium
 
+      - name: Generate held-out repetition diagnostics
+        run: |
+          python scripts/quality_diagnostics.py \
+            artifacts/sft-evaluation-report.json \
+            --output artifacts/repetition-diagnostics.json
+
       - name: Build production container with the trained checkpoint
         run: |
           docker build --tag minigpt:acceptance .
@@ -149,6 +155,7 @@ jobs:
             artifacts/bundled-base-evaluation-report.json
             artifacts/pre-sft-evaluation-report.json
             artifacts/sft-evaluation-report.json
+            artifacts/repetition-diagnostics.json
             artifacts/metric-comparison.json
             artifacts/oasst1-pretraining-preparation.json
             artifacts/oasst1-train-preparation.json
