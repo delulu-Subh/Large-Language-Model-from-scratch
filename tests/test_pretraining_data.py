@@ -162,12 +162,12 @@ def test_get_batch_windows_never_cross_document_boundaries(monkeypatch, tmp_path
     ).reshape(-1, 2)
     valid_windows = {
         tuple(
-            token_ids[int(start):int(start + train.BLOCK_SIZE + 1)]
+            token_ids[int(document_start + offset):
+                      int(document_start + offset + train.BLOCK_SIZE + 1)]
             .astype(int).tolist()
         )
-        for start, length in ranges
-        if length >= train.BLOCK_SIZE + 1
-        for start in [start + 0]
+        for document_start, document_length in ranges
+        for offset in range(int(document_length) - train.BLOCK_SIZE)
     }
     for row in range(x.shape[0]):
         sampled = torch.cat((x[row], y[row, -1:])).tolist()
