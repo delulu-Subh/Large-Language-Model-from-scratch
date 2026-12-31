@@ -47,7 +47,7 @@ class ScriptedModel(nn.Module):
 
 def test_streaming_generation_preserves_multibyte_utf8(capsys):
     generated_text = "नमस्ते — 東京 🙂"
-    model = ScriptedModel(generated_text)
+    model = ScriptedModel(generated_text).eval()
     tokenizer = ByteTokenizer()
 
     generate_streaming(
@@ -127,7 +127,7 @@ def test_generation_wrappers_reject_non_finite_temperature(generator, temperatur
 
 
 def test_streaming_generation_temperature_zero_uses_greedy_argmax(capsys):
-    model = ScriptedModel("G")
+    model = ScriptedModel("G").eval()
     tokenizer = ByteTokenizer()
 
     generate_streaming(
