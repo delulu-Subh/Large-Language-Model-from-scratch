@@ -1,11 +1,16 @@
+import hashlib
 import json
+import sys
+from types import ModuleType
 
 import pytest
 
 from prepare_oasst1 import (
     DATASET_ID,
     DATASET_LICENSE,
+    DATASET_REVISION,
     build_sft_examples,
+    prepare_oasst1,
     write_jsonl_atomic,
 )
 
@@ -115,6 +120,58 @@ def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
     assert first["source"]["dataset"] == DATASET_ID
     assert first["source"]["license"] == DATASET_LICENSE == "Apache-2.0"
     assert len(first["source"]["message_ids"]) == 4
+
+
+def test_prepare_oasst1_uses_pinned_revision_and_returns_file_digest(
+    tmp_path, monkeypatch
+):
+    calls = []
+    rows = [
+        _row("root-1", None, "prompter", "Question one?"),
+        _row("answer-1", "root-1", "assistant", "Answer one.", rank=0),
+        _row("root-2", None, "prompter", "Question two?", tree_id="tree-2"),
+        _row(
+            "answer-2", "root-2", "assistant", "Answer two.",
+            tree_id="tree-2", rank=0,
+        ),
+    ]
+
+    fake_datasets = ModuleType("datasets")
+
+    def fake_load_dataset(dataset_id, *, split, revision):
+        calls.append({
+            "dataset_id": dataset_id,
+            "split": split,
+            "revision": revision,
+        })
+        return rows
+
+    fake_datasets.load_dataset = fake_load_dataset
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+
+    output = tmp_path / "train.jsonl"
+    report = prepare_oasst1(
+        output,
+        max_conversations=10,
+        seed=11,
+        language="en",
+        split="train",
+    )
+
+    assert calls == [{
+        "dataset_id": DATASET_ID,
+        "split": "train",
+        "revision": DATASET_REVISION,
+    }]
+    assert report["dataset"] == DATASET_ID
+    assert report["revision"] == DATASET_REVISION
+    assert report["license"] == DATASET_LICENSE
+    assert report["conversations"] == 2
+    assert report["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    assert len([
+        json.loads(line)
+        for line in output.read_text(encoding="utf-8").splitlines()
+    ]) == 2
 
 
 def test_build_sft_examples_is_deterministic_and_respects_limit():
