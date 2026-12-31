@@ -20,8 +20,9 @@ The repository includes `prepare_oasst1.py` for a reproducible English SFT
 subset from [OpenAssistant OASST1](https://huggingface.co/datasets/OpenAssistant/oasst1).
 The upstream dataset card declares Apache-2.0 and describes human-generated,
 human-annotated conversation trees. The importer pins an upstream revision,
-keeps reviewed English messages marked ready for export, excludes deleted
-messages and positive spam/PII/inappropriate-content flags, and picks one
+keeps reviewed English, non-synthetic messages marked ready for export,
+excludes deleted messages and positive spam/PII/inappropriate-content flags,
+and picks one
 best-ranked complete assistant path per tree to avoid sibling-answer leakage
 across the SFT trainer's train/validation split.
 

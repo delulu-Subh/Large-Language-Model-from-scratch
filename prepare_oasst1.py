@@ -40,17 +40,27 @@ def _has_blocking_label(row: Mapping[str, Any]) -> bool:
     if not isinstance(names, (list, tuple)) or not isinstance(values, (list, tuple)):
         return False
 
-    for name, value in zip(names, values):
-        if name not in _BLOCKED_LABELS:
+    if isinstance(names, (list, tuple)) and isinstance(values, (list, tuple)):
+        for name, value in zip(names, values):
+            if name in _BLOCKED_LABELS and _is_positive_flag(value):
+                return True
+        return False
+
+    # Support the original OASST JSON schema as well as the Parquet viewer's
+    # columnar name/value arrays.
+    for name, label in labels.items():
+        if name not in _BLOCKED_LABELS or not isinstance(label, Mapping):
             continue
-        if isinstance(value, bool):
-            flagged = value
-        elif isinstance(value, (int, float)) and math.isfinite(float(value)):
-            flagged = value > 0
-        else:
-            flagged = False
-        if flagged:
+        if _is_positive_flag(label.get("value")):
             return True
+    return False
+
+
+def _is_positive_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        return value > 0
     return False
 
 
@@ -65,6 +75,8 @@ def _is_usable_message(
     if str(row.get("lang") or "").casefold() != language.casefold():
         return False
     if row.get("deleted") is True:
+        return False
+    if row.get("synthetic") is True:
         return False
     if row.get("review_result") is not True:
         return False

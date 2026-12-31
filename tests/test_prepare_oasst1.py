@@ -22,6 +22,7 @@ def _row(
     review_result=True,
     deleted=False,
     labels=None,
+    synthetic=False,
 ):
     return {
         "message_id": message_id,
@@ -33,6 +34,7 @@ def _row(
         "tree_state": "ready_for_export",
         "review_result": review_result,
         "deleted": deleted,
+        "synthetic": synthetic,
         "rank": rank,
         "labels": labels or {"name": ["spam", "pii"], "value": [0, 0]},
         "created_date": f"2023-01-01T00:00:0{len(message_id) % 10}+00:00",
@@ -71,6 +73,23 @@ def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
         _row(
             "foreign-answer", "foreign-root", "assistant", "Respuesta.",
             tree_id="tree-6", language="es", rank=0,
+        ),
+        _row(
+            "synthetic-root", None, "prompter", "Synthetic branch.",
+            tree_id="tree-7",
+        ),
+        _row(
+            "synthetic-answer", "synthetic-root", "assistant",
+            "A generated response.", tree_id="tree-7", rank=0, synthetic=True,
+        ),
+        _row(
+            "raw-label-root", None, "prompter", "Raw labels branch.",
+            tree_id="tree-8",
+        ),
+        _row(
+            "raw-label-answer", "raw-label-root", "assistant",
+            "Has a PII label.", tree_id="tree-8", rank=0,
+            labels={"pii": {"value": 1.0, "count": 3}},
         ),
     ]
 
