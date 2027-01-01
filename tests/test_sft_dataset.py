@@ -87,3 +87,24 @@ def test_conversation_validation_split_is_deterministic_and_disjoint():
     assert not ({item["messages"][0]["content"] for item in train_a}
                 & {item["messages"][0]["content"] for item in val_a})
     assert len(train_a) + len(val_a) == len(examples)
+
+def test_conversation_validation_split_keeps_all_turns_from_a_tree_together():
+    from sft import split_examples
+
+    examples = [
+        {
+            "source": {"message_tree_id": tree},
+            "messages": [{"role": "user", "content": f"{tree}-{turn}"}],
+        }
+        for tree in ("tree-a", "tree-b", "tree-c", "tree-d")
+        for turn in range(3)
+    ]
+    train, validation = split_examples(examples, val_split=0.25, seed=17)
+    train_trees = {item["source"]["message_tree_id"] for item in train}
+    validation_trees = {item["source"]["message_tree_id"] for item in validation}
+
+    assert train_trees.isdisjoint(validation_trees)
+    assert len(train) + len(validation) == len(examples)
+    assert len(validation) == 3
+    assert len(train) == 9
+

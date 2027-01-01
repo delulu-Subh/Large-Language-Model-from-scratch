@@ -81,7 +81,7 @@ def test_prepare_data_streams_documents_and_writes_three_eos_terminated_splits(
     report = json.loads(manifest.read_text(encoding="utf-8"))
     assert report["signature"]["source_size_bytes"] == source.stat().st_size
     assert report["signature"]["source_sha256"] == train._sha256_file(str(source))
-    assert report["signature"]["split_algorithm"] == "sha256-document-id-mod-100-v1"
+    assert report["signature"]["split_algorithm"] == "sha256-split-group-id-mod-100-v2"
     assert report["signature"]["eos_token_id"] == 280
 
     tokenizer = BPETokenizer.load(str(tokenizer_path))
@@ -950,3 +950,30 @@ def test_pretraining_best_checkpoint_is_not_overwritten_by_worse_resume_state(
     assert metadata["step"] == 3
     assert metadata["training"]["method"] == "causal_lm_pretraining"
     assert loaded.config == config
+
+def test_document_split_keeps_distinct_prefix_documents_from_one_tree_together():
+    from pretraining_data import document_split
+
+    first = document_split("oasst1:tree-a:answer-1", split_group_id="tree-a")
+    second = document_split("oasst1:tree-a:answer-2", split_group_id="tree-a")
+    assert first == second
+
+
+def test_iter_documents_preserves_optional_split_group_id(tmp_path):
+    from pretraining_data import iter_documents
+
+    source = tmp_path / "grouped.jsonl"
+    source.write_text(
+        json.dumps({
+            "id": "oasst1:tree-a:answer-1",
+            "split_group_id": "tree-a",
+            "text": "question answer",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    assert list(iter_documents(source)) == [{
+        "id": "oasst1:tree-a:answer-1",
+        "split_group_id": "tree-a",
+        "text": "question answer",
+    }]
+

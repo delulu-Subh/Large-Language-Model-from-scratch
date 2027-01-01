@@ -173,13 +173,14 @@ def test_build_pretraining_documents_keeps_message_trees_atomic():
 
     assert message_count == 2
     assert len(documents) == 1
-    assert documents[0]["id"] == "oasst1:tree-A"
+    assert documents[0]["id"] == "oasst1:tree-A:a-a"
+    assert documents[0]["split_group_id"] == "tree-A"
     assert "Question A" in documents[0]["text"]
     assert "Answer A" in documents[0]["text"]
     assert "Question B" not in documents[0]["text"]
 
 
-def test_pretraining_documents_choose_one_ranked_branch_per_conversation():
+def test_pretraining_documents_keep_ranked_branches_separate_and_include_each_turn():
     rows = [
         _row("u1", "prompter", "Question", tree="branched", date="2023-01-01"),
         _row("a-good", "assistant", "Preferred answer", tree="branched", parent="u1", rank=0, date="2023-01-02"),
@@ -190,11 +191,18 @@ def test_pretraining_documents_choose_one_ranked_branch_per_conversation():
 
     documents, message_count = build_pretraining_documents(rows, max_messages=10)
 
-    assert len(documents) == 1
-    assert message_count == 4
-    assert "Preferred answer" in documents[0]["text"]
-    assert "Follow-up answer" in documents[0]["text"]
-    assert "Sibling alternative" not in documents[0]["text"]
+    assert len(documents) == 2
+    assert message_count == 6
+    by_id = {document["id"]: document for document in documents}
+    first = by_id["oasst1:branched:a-good"]
+    followup = by_id["oasst1:branched:a2"]
+    assert first["split_group_id"] == followup["split_group_id"] == "branched"
+    assert "Question" in first["text"] and "Preferred answer" in first["text"]
+    assert "Follow-up" not in first["text"]
+    assert "Question" in followup["text"]
+    assert "Preferred answer" in followup["text"] and "Follow-up answer" in followup["text"]
+    assert "Sibling alternative" not in first["text"]
+    assert "Sibling alternative" not in followup["text"]
 
 
 def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path):

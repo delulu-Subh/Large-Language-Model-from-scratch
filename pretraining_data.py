@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 
-SPLIT_ALGORITHM = "sha256-document-id-mod-100-v1"
+SPLIT_ALGORITHM = "sha256-split-group-id-mod-100-v2"
 TOKEN_LAYOUT = "independent-document-context-windows-v1"
 TRAIN_PERCENT = 80
 VALIDATION_PERCENT = 10
@@ -21,12 +21,17 @@ VALIDATION_PERCENT = 10
 def document_split(
     document_id: str,
     *,
+    split_group_id: str | None = None,
     train_fraction: float = TRAIN_PERCENT / 100,
     validation_fraction: float = VALIDATION_PERCENT / 100,
 ) -> str:
-    """Assign an entire document deterministically to train, validation, or test."""
+    """Assign a document group deterministically to train, validation, or test."""
     if not isinstance(document_id, str) or not document_id.strip():
         raise ValueError("document id must be a non-empty string")
+    if split_group_id is not None and (
+        not isinstance(split_group_id, str) or not split_group_id.strip()
+    ):
+        raise ValueError("split_group_id must be a non-empty string when supplied")
     if (
         not 0.0 < train_fraction < 1.0
         or not 0.0 < validation_fraction < 1.0
@@ -35,7 +40,8 @@ def document_split(
         raise ValueError("train and validation fractions must leave a non-empty test fraction")
     train_cutoff = round(train_fraction * 100)
     validation_cutoff = train_cutoff + round(validation_fraction * 100)
-    digest = hashlib.sha256(document_id.encode("utf-8")).digest()
+    split_key = split_group_id if split_group_id is not None else document_id
+    digest = hashlib.sha256(split_key.encode("utf-8")).digest()
     bucket = int.from_bytes(digest[:8], "big") % 100
     if bucket < train_cutoff:
         return "train"
@@ -74,8 +80,18 @@ def iter_documents(path: str | Path) -> Iterator[dict[str, str]]:
                 raise ValueError(
                     f"JSONL document at {source}:{line_number} requires non-empty text"
                 )
+            split_group_id = record.get("split_group_id")
+            if split_group_id is not None and (
+                not isinstance(split_group_id, str) or not split_group_id.strip()
+            ):
+                raise ValueError(
+                    f"JSONL document at {source}:{line_number} has an invalid split_group_id"
+                )
             seen_ids.add(document_id)
-            yield {"id": document_id, "text": text}
+            document = {"id": document_id, "text": text}
+            if split_group_id is not None:
+                document["split_group_id"] = split_group_id
+            yield document
 
 
 def training_text_sample(
@@ -100,6 +116,7 @@ def training_text_sample(
         visited_chars += len(document["text"])
         if document_split(
             document["id"],
+            split_group_id=document.get("split_group_id"),
             train_fraction=train_fraction,
             validation_fraction=validation_fraction,
         ) != "train":
@@ -174,6 +191,7 @@ def write_token_splits(
                 source_chars += len(text)
                 split = document_split(
                     document["id"],
+                    split_group_id=document.get("split_group_id"),
                     train_fraction=train_fraction,
                     validation_fraction=validation_fraction,
                 )

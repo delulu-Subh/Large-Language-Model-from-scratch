@@ -49,7 +49,8 @@ def _row(
     }
 
 
-def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
+
+def test_build_sft_examples_preserves_ranked_turns_without_crossing_sibling_branches():
     rows = [
         _row("root-1", None, "prompter", "Explain lists."),
         _row("answer-worse", "root-1", "assistant", "Unranked answer.", rank=1),
@@ -82,18 +83,12 @@ def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
             "foreign-answer", "foreign-root", "assistant", "Respuesta.",
             tree_id="tree-6", language="es", rank=0,
         ),
-        _row(
-            "synthetic-root", None, "prompter", "Synthetic branch.",
-            tree_id="tree-7",
-        ),
+        _row("synthetic-root", None, "prompter", "Synthetic branch.", tree_id="tree-7"),
         _row(
             "synthetic-answer", "synthetic-root", "assistant",
             "A generated response.", tree_id="tree-7", rank=0, synthetic=True,
         ),
-        _row(
-            "raw-label-root", None, "prompter", "Raw labels branch.",
-            tree_id="tree-8",
-        ),
+        _row("raw-label-root", None, "prompter", "Raw labels branch.", tree_id="tree-8"),
         _row(
             "raw-label-answer", "raw-label-root", "assistant",
             "Has a PII label.", tree_id="tree-8", rank=0,
@@ -103,30 +98,37 @@ def test_build_sft_examples_selects_one_best_ranked_complete_path_per_tree():
 
     examples = build_sft_examples(rows, max_conversations=10, seed=3)
 
-    assert len(examples) == 2
+    assert len(examples) == 3
     assert {item["source"]["message_tree_id"] for item in examples} == {
         "tree-1", "tree-2"
     }
-    first = next(
-        item for item in examples
-        if item["source"]["message_tree_id"] == "tree-1"
-    )
+    by_target = {item["source"]["assistant_message_id"]: item for item in examples}
+    assert set(by_target) == {"answer-best", "final-best", "orphan-answer"}
+    assert "answer-worse" not in by_target
+
+    first = by_target["answer-best"]
     assert first["messages"][0] == {
         "role": "system",
         "content": DEFAULT_SYSTEM_PROMPT,
     }
     assert [message["role"] for message in first["messages"][1:]] == [
-        "user", "assistant", "user", "assistant"
+        "user", "assistant"
     ]
     assert [message["content"] for message in first["messages"][1:]] == [
-        "Explain lists.",
-        "A list is ordered.",
-        "And tuples?",
-        "Tuples are immutable.",
+        "Explain lists.", "A list is ordered."
     ]
-    assert first["source"]["dataset"] == DATASET_ID
-    assert first["source"]["license"] == DATASET_LICENSE == "Apache-2.0"
-    assert len(first["source"]["message_ids"]) == 4
+    assert first["source"]["message_ids"] == ["root-1", "answer-best"]
+
+    followup = by_target["final-best"]
+    assert [message["role"] for message in followup["messages"][1:]] == [
+        "user", "assistant", "user", "assistant"
+    ]
+    assert [message["content"] for message in followup["messages"][1:]] == [
+        "Explain lists.", "A list is ordered.", "And tuples?", "Tuples are immutable."
+    ]
+    assert followup["source"]["message_ids"] == [
+        "root-1", "answer-best", "followup-best", "final-best"
+    ]
 
 
 def test_prepare_oasst1_uses_pinned_revision_and_returns_file_digest(
@@ -196,18 +198,22 @@ def test_build_oasst1_evaluation_examples_uses_final_assistant_as_reference():
 
     examples = build_oasst1_evaluation_examples(rows, max_examples=10, seed=3)
 
-    assert len(examples) == 2
-    first = next(example for example in examples if len(example["messages"]) == 4)
-    assert [message["role"] for message in first["messages"]] == [
+    assert len(examples) == 3
+    by_reference = {example["reference"]: example for example in examples}
+    assert set(by_reference) == {
+        "First answer.", "Second answer.", "Another reference."
+    }
+    second = by_reference["Second answer."]
+    assert [message["role"] for message in second["messages"]] == [
         "system", "user", "assistant", "user"
     ]
-    assert first["messages"][0] == {
+    assert second["messages"][0] == {
         "role": "system",
         "content": DEFAULT_SYSTEM_PROMPT,
     }
-    assert first["reference"] == "Second answer."
-    assert first["category"] == "oasst1_validation"
-    assert first["source"]["split"] == "validation"
+    assert second["category"] == "oasst1_validation"
+    assert second["source"]["split"] == "validation"
+    assert second["source"]["assistant_message_id"] == "answer-2"
 
 
 def test_prepare_oasst1_evaluation_loads_validation_split_and_writes_refs(

@@ -130,14 +130,46 @@ def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
 def split_examples(
     examples: Sequence[dict[str, Any]], val_split: float, seed: int
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split by conversation, not by token block, to avoid turn leakage."""
+    """Split by OASST message tree so related assistant turns cannot leak."""
     if not 0.0 < val_split < 1.0:
         raise ValueError("val_split must be between 0 and 1")
-    shuffled = list(examples)
-    random.Random(seed).shuffle(shuffled)
-    val_count = max(1, round(len(shuffled) * val_split))
-    val_count = min(val_count, len(shuffled) - 1)
-    return shuffled[val_count:], shuffled[:val_count]
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for index, example in enumerate(examples):
+        source = example.get("source")
+        tree_id = (
+            source.get("message_tree_id")
+            if isinstance(source, Mapping)
+            else None
+        )
+        group_id = (
+            f"tree:{tree_id}"
+            if isinstance(tree_id, str) and tree_id.strip()
+            else f"example:{index}"
+        )
+        grouped.setdefault(group_id, []).append(example)
+
+    group_ids = list(grouped)
+    if len(group_ids) < 2:
+        raise ValueError(
+            "At least two distinct conversation trees are required for a "
+            "leakage-safe train/validation split"
+        )
+
+    random.Random(seed).shuffle(group_ids)
+    val_group_count = max(1, round(len(group_ids) * val_split))
+    val_group_count = min(val_group_count, len(group_ids) - 1)
+    train_examples = [
+        example
+        for group_id in group_ids[val_group_count:]
+        for example in grouped[group_id]
+    ]
+    val_examples = [
+        example
+        for group_id in group_ids[:val_group_count]
+        for example in grouped[group_id]
+    ]
+    return train_examples, val_examples
 
 
 def _sample_batch(
@@ -454,6 +486,7 @@ def train(args: argparse.Namespace) -> None:
         resume_output.unlink(missing_ok=True)
 
     training_config = {
+        "split_strategy": "message_tree_id_with_singleton_fallback",
         "steps": args.steps,
         "batch_size": args.batch_size,
         "learning_rate": args.learning_rate,
@@ -502,6 +535,7 @@ def train(args: argparse.Namespace) -> None:
         if not isinstance(saved_config, Mapping):
             raise ValueError("SFT resume checkpoint has no valid training configuration")
         immutable_settings = (
+            "split_strategy",
             "batch_size",
             "learning_rate",
             "weight_decay",

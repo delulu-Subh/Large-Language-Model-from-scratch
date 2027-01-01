@@ -22,7 +22,7 @@ from prepare_oasst1 import (
     DATASET_ID,
     DATASET_LICENSE,
     DATASET_REVISION,
-    build_best_ranked_conversations,
+    build_assistant_turn_examples,
 )
 
 DEFAULT_OUTPUT = "data/pretraining/input.jsonl"
@@ -49,28 +49,27 @@ def build_pretraining_documents(
     max_messages: int = 50_000,
     language: str = "en",
 ) -> tuple[list[dict[str, str]], int]:
-    """Serialize one deterministic best-ranked root-to-leaf path per OASST tree.
+    """Serialize rank-preferred assistant-turn prefixes as separate documents.
 
-    This intentionally reuses the SFT path reconstruction. Concatenating every
-    node in a branched tree would place mutually exclusive assistant responses
-    next to one another and teach the language model invalid dialogue order.
+    Sibling responses remain separate, and valid follow-up turns are retained.
+    The originating tree ID is used to keep its prefixes in one data split.
     """
     if type(max_messages) is not int or max_messages < 2:
         raise ValueError("max_messages must be an integer of at least 2")
     if not isinstance(language, str) or not language.strip():
         raise ValueError("language must be a non-empty string")
 
-    # The OASST helper selects one rank-preferred root-to-leaf path per message
-    # tree, with the same conservative review filters and role validation used
-    # by SFT. Ask for all candidate trees; the message limit is applied below
-    # without ever cutting an individual path in half.
-    conversations = build_best_ranked_conversations(
+    # Build one complete root-to-assistant prefix per selected assistant turn.
+    conversations = build_assistant_turn_examples(
         rows,
         language=language,
         split="train",
     )
     conversations.sort(
-        key=lambda item: str(item.get("source", {}).get("message_tree_id") or "")
+        key=lambda item: (
+            str(item.get("source", {}).get("message_tree_id") or ""),
+            str(item.get("source", {}).get("assistant_message_id") or ""),
+        )
     )
 
     documents: list[dict[str, str]] = []
@@ -95,8 +94,12 @@ def build_pretraining_documents(
             parts.append(f"{ROLE_TOKENS[role]}\n{content}{terminator}\n")
 
         tree_id = str(source["message_tree_id"])
+        assistant_message_id = str(
+            source.get("assistant_message_id") or message_ids[-1]
+        )
         documents.append({
-            "id": f"oasst1:{tree_id}",
+            "id": f"oasst1:{tree_id}:{assistant_message_id}",
+            "split_group_id": tree_id,
             "text": "".join(parts),
         })
         selected_messages += message_count

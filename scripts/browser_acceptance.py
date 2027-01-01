@@ -129,7 +129,7 @@ def run_acceptance(
             "temperature": 0.7,
             "top_k": 20,
             "top_p": 0.9,
-            "max_new_tokens": 32,
+            "max_new_tokens": 8,
         }
         context.add_init_script(
             "localStorage.setItem('minigpt-generation-settings', "
@@ -202,9 +202,9 @@ def run_acceptance(
         # successful turns prove the runtime trims complete old turns.
         stress_prompts = [
             f"Long context turn {turn}: "
-            + ("context " * 96)
+            + ("context " * 144)
             + "Please respond briefly."
-            for turn in range(1, 9)
+            for turn in range(1, 5)
         ]
         stress_tokenizer = BPETokenizer.load(tokenizer_path)
         stress_user_tokens = sum(

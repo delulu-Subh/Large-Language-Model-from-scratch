@@ -246,6 +246,155 @@ def build_best_ranked_conversations(
     return examples
 
 
+
+def build_assistant_turn_examples(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    language: str = "en",
+    split: str = "train",
+) -> list[dict[str, Any]]:
+    """Build one valid root-to-assistant prefix for each eligible assistant turn.
+
+    At each user message, retain only its best-ranked eligible assistant child.
+    This keeps sibling answers separate while retaining valid follow-up turns
+    as additional training examples.
+    """
+    if not isinstance(language, str) or not language.strip():
+        raise ValueError("language must be a non-empty string")
+    if not isinstance(split, str) or not split.strip():
+        raise ValueError("split must be a non-empty string")
+
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("Every OASST row must be a mapping")
+        message_id = row.get("message_id")
+        if not isinstance(message_id, str) or not message_id:
+            continue
+        if message_id in by_id:
+            raise ValueError(f"Duplicate OASST message_id: {message_id}")
+        by_id[message_id] = dict(row)
+
+    usable = {
+        message_id: row
+        for message_id, row in by_id.items()
+        if _is_usable_message(row, language=language)
+    }
+    children: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in usable.values():
+        parent_id = row.get("parent_id")
+        if isinstance(parent_id, str) and parent_id in usable:
+            children[parent_id].append(row)
+
+    def stable_key(row: Mapping[str, Any]) -> tuple[Any, ...]:
+        return (
+            _rank_value(row),
+            str(row.get("created_date") or ""),
+            str(row.get("message_id") or ""),
+        )
+
+    best_assistant_child: dict[str, str] = {}
+    for parent_id, candidates in children.items():
+        assistant_candidates = [
+            child for child in candidates if child.get("role") == "assistant"
+        ]
+        if assistant_candidates:
+            preferred = min(assistant_candidates, key=stable_key)
+            best_assistant_child[parent_id] = str(preferred["message_id"])
+
+    targets = sorted(
+        (row for row in usable.values() if row.get("role") == "assistant"),
+        key=lambda row: (
+            str(row.get("message_tree_id") or ""),
+            str(row.get("created_date") or ""),
+            str(row.get("message_id") or ""),
+        ),
+    )
+    examples: list[dict[str, Any]] = []
+    for target in targets:
+        target_id = str(target["message_id"])
+        parent_id = target.get("parent_id")
+        if (
+            not isinstance(parent_id, str)
+            or best_assistant_child.get(parent_id) != target_id
+        ):
+            continue
+
+        tree_id = str(target.get("message_tree_id") or "")
+        reverse_path: list[Mapping[str, Any]] = []
+        visited: set[str] = set()
+        current = target
+        valid_path = True
+        while True:
+            current_id = str(current["message_id"])
+            if current_id in visited:
+                valid_path = False
+                break
+            visited.add(current_id)
+            reverse_path.append(current)
+
+            ancestor_id = current.get("parent_id")
+            if ancestor_id is None:
+                break
+            if not isinstance(ancestor_id, str):
+                valid_path = False
+                break
+            ancestor = usable.get(ancestor_id)
+            if ancestor is None or ancestor.get("role") == current.get("role"):
+                valid_path = False
+                break
+
+            ancestor_tree_id = str(ancestor.get("message_tree_id") or "")
+            if tree_id and ancestor_tree_id and ancestor_tree_id != tree_id:
+                valid_path = False
+                break
+            if (
+                current.get("role") == "assistant"
+                and best_assistant_child.get(ancestor_id) != current_id
+            ):
+                valid_path = False
+                break
+            current = ancestor
+
+        if not valid_path:
+            continue
+        path = list(reversed(reverse_path))
+        if not path or path[0].get("role") != "prompter":
+            continue
+        if path[0].get("parent_id") is not None or path[-1].get("role") != "assistant":
+            continue
+        roles = [row.get("role") for row in path]
+        if any(roles[index] == roles[index - 1] for index in range(1, len(roles))):
+            continue
+
+        resolved_tree_id = (
+            tree_id
+            or str(path[0].get("message_tree_id") or path[0]["message_id"])
+        )
+        examples.append({
+            "messages": [
+                {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
+                *[
+                    {
+                        "role": "user" if row["role"] == "prompter" else "assistant",
+                        "content": row["text"].strip(),
+                    }
+                    for row in path
+                ],
+            ],
+            "source": {
+                "dataset": DATASET_ID,
+                "revision": DATASET_REVISION,
+                "license": DATASET_LICENSE,
+                "split": split,
+                "message_tree_id": resolved_tree_id,
+                "assistant_message_id": target_id,
+                "message_ids": [str(row["message_id"]) for row in path],
+            },
+        })
+    return examples
+
+
 def build_sft_examples(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -254,13 +403,13 @@ def build_sft_examples(
     language: str = "en",
     split: str = "train",
 ) -> list[dict[str, Any]]:
-    """Build one best-ranked, complete assistant path per OASST tree."""
+    """Build rank-preferred assistant-turn examples from eligible OASST trees."""
     if type(max_conversations) is not int or max_conversations < 1:
         raise ValueError("max_conversations must be a positive integer")
     if type(seed) is not int or seed < 0:
         raise ValueError("seed must be a non-negative integer")
 
-    examples = build_best_ranked_conversations(
+    examples = build_assistant_turn_examples(
         rows,
         language=language,
         split=split,
