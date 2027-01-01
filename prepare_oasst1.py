@@ -549,6 +549,8 @@ def prepare_oasst1(
         "split": split,
         "language": language,
         "conversations": count,
+        "assistant_turn_examples": count,
+        "example_unit": "rank_preferred_assistant_turn",
         "output": str(destination),
         "sha256": _sha256_file(destination),
     }

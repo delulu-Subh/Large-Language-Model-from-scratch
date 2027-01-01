@@ -176,6 +176,8 @@ def test_prepare_oasst1_uses_pinned_revision_and_returns_file_digest(
     assert report["revision"] == DATASET_REVISION
     assert report["license"] == DATASET_LICENSE
     assert report["conversations"] == 2
+    assert report["assistant_turn_examples"] == 2
+    assert report["example_unit"] == "rank_preferred_assistant_turn"
     assert report["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
     assert len([
         json.loads(line)
