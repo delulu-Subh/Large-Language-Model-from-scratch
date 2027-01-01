@@ -1,32 +1,15 @@
-# requirements.txt — LLM from Scratch
-# =====================================
-# Install everything with:
-#   pip install -r requirements.txt
-#
-# Python 3.10 or higher is required.
-# If you are on a cloud GPU instance (AWS, GCP, Colab, RunPod etc.)
-# PyTorch with CUDA is usually pre-installed — skip the torch line
-# and just install the rest.
-
-# ── Core deep learning framework ──────────────────────────────────
-# PyTorch: the engine that runs all tensor math and backpropagation.
-# Visit https://pytorch.org/get-started/locally/ to get the exact
-# install command for your CUDA version if the line below doesn't work.
-torch>=2.1.0
-
-# ── Numerical computing ───────────────────────────────────────────
-# NumPy: used in train.py for memory-mapping the .bin token files
-# and for the train/val split.
+# Core model and numerical dependencies
+torch>=2.4.0
 numpy>=1.24.0
 
-# ── Progress bars (optional but very helpful during training) ─────
-# Uncomment if you want a live progress bar in the training loop.
-# tqdm>=4.66.0
+# Local web application
+fastapi>=0.115.0
+uvicorn>=0.30.0
+httpx>=0.27.0
 
-# ── Weights & Biases (optional — for cloud experiment tracking) ───
-# If you want live loss curves and experiment dashboards, uncomment:
-# wandb>=0.16.0
+# Automated tests
+pytest>=8.0.0
+httpx2>=2.18.4
 
-# ── Hugging Face datasets (optional — for downloading Wikipedia) ──
-# Only needed if you use the Wikipedia download script below.
-# datasets>=2.14.0
+# Optional experiment tracking: wandb>=0.16.0
+# Optional dataset download: datasets>=2.14.0

@@ -1,0 +1,31 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+data/input.txt
+data/*.bin
+data/sft/*.jsonl
+data/evaluation/*.jsonl
+artifacts/
+train_log.txt
+
+# Local MiniGPT application files
+*.sqlite3*
+*.sqlite*
+*.db
+instance/*.sqlite3
+instance/*.sqlite3-shm
+instance/*.sqlite3-wal
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
+.ruff_cache/
+data/*.tmp
+*.pt
+!checkpoint_50mb.pt
+
+# Local Docker and model runtime files
+.env.docker

@@ -2,7 +2,7 @@
 generate.py  —  Text Generation (Inference) for the GPT Language Model
 =======================================================================
 What this file does:
-  1. Loads a trained model from checkpoint.pt
+  1. Loads a trained model from the bundled checkpoint_50mb.pt
   2. Loads the tokenizer from tokenizer.json
   3. Takes a text prompt from you
   4. Generates new text token-by-token using the model
@@ -30,17 +30,23 @@ What "generating" means, in plain English:
 
 import os
 import argparse
+import codecs
+import math
 import torch
 
-from model import GPT, GPTConfig
+from model import GPT
 from tokenizer import BPETokenizer
+from checkpoint_utils import (
+    load_model_checkpoint,
+    validate_tokenizer_checkpoint,
+)
 
 
 # ===========================================================================
 # DEFAULT SETTINGS  —  change these or override via command-line flags
 # ===========================================================================
 
-CHECKPOINT_PATH = "checkpoint.pt"    # trained model weights
+CHECKPOINT_PATH = "checkpoint_50mb.pt"    # bundled trained model weights
 TOKENIZER_FILE  = "tokenizer.json"   # saved tokenizer vocabulary
 MAX_NEW_TOKENS  = 200                # how many tokens to generate
 TEMPERATURE     = 1.0                # creativity knob (see below)
@@ -49,52 +55,53 @@ DEVICE = "cuda" if torch.cuda.is_available() else \
          "mps"  if torch.backends.mps.is_available() else "cpu"
 
 
+def _tokenizer_vocab_size(tokenizer: BPETokenizer) -> int:
+    """Return vocabulary size for project tokenizers and lightweight test adapters."""
+    try:
+        return len(tokenizer)
+    except TypeError:
+        vocab = getattr(tokenizer, "vocab", None)
+        if not isinstance(vocab, dict):
+            raise TypeError("tokenizer must expose __len__() or a vocab mapping")
+        return len(vocab)
+
+
+def _validate_generation_settings(
+    max_tokens: int,
+    temperature: float,
+    top_k: int | None,
+    vocab_size: int | None = None,
+) -> None:
+    """Reject invalid sampling settings before model inference starts."""
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+        raise ValueError("max_tokens must be a positive integer")
+    if isinstance(temperature, bool) or not math.isfinite(temperature) or temperature < 0:
+        raise ValueError("temperature must be finite and non-negative")
+    if top_k is not None and (
+        isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 0
+    ):
+        raise ValueError("top_k must be zero (disabled) or a positive integer")
+    if (
+        vocab_size is not None
+        and top_k not in (None, 0)
+        and top_k > vocab_size
+    ):
+        raise ValueError("top_k cannot exceed the tokenizer vocabulary size")
+
+
 # ===========================================================================
 # 1.  LOAD MODEL FROM CHECKPOINT
 # ===========================================================================
 
 def load_model(checkpoint_path: str, device: str) -> GPT:
-    """
-    Rebuild the GPT model from a saved checkpoint.
-
-    The checkpoint stores:
-      - model weights  (state_dict)
-      - the config used to originally build the model  (GPTConfig)
-
-    We reconstruct the exact same architecture from config, then load
-    the saved weights into it.
-
-    Args:
-        checkpoint_path : path to checkpoint.pt (saved by train.py)
-        device          : "cuda", "mps", or "cpu"
-
-    Returns:
-        model in evaluation mode (dropout turned off)
-    """
+    """Load a trusted MiniGPT checkpoint with restricted deserialization."""
     print(f"Loading checkpoint from {checkpoint_path} ...")
-
-    # map_location ensures the checkpoint loads onto the right device
-    # even if it was saved on a GPU and you're now on CPU (or vice versa).
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-
-    # Rebuild the model architecture from the saved config
-    config = checkpoint["config"]
-    model  = GPT(config).to(device)
-
-    # Load the saved weights
-    model.load_state_dict(checkpoint["model"])
-
-    # Switch to eval mode:
-    #   - Disables dropout (we want deterministic behaviour at inference)
-    #   - Tells BatchNorm layers to use running statistics (not batch stats)
-    model.eval()
-
-    step     = checkpoint.get("step",     "?")
+    model, checkpoint = load_model_checkpoint(checkpoint_path, device)
+    step = checkpoint.get("step", "?")
     val_loss = checkpoint.get("val_loss", "?")
-    print(f"  Loaded model  (trained for {step} steps, val_loss={val_loss})")
+    print(f"  Loaded model (trained for {step} steps, val_loss={val_loss})")
     print(f"  Parameters: {model.num_parameters():,}")
     return model
-
 
 # ===========================================================================
 # 2.  LOAD TOKENIZER
@@ -112,6 +119,32 @@ def load_tokenizer(tokenizer_path: str) -> BPETokenizer:
     """
     tok = BPETokenizer.load(tokenizer_path)
     return tok
+
+
+
+def load_model_and_tokenizer(
+    checkpoint_path: str,
+    tokenizer_path: str,
+    device: str,
+) -> tuple[GPT, BPETokenizer, bool]:
+    """Load a matched local artifact pair and verify its tokenizer fingerprint."""
+    print(f"Loading checkpoint from {checkpoint_path} ...")
+    model, checkpoint = load_model_checkpoint(checkpoint_path, device)
+    print(
+        f"  Loaded model (trained for {checkpoint.get('step', '?')} steps, "
+        f"val_loss={checkpoint.get('val_loss', '?')})"
+    )
+    print(f"  Parameters: {model.num_parameters():,}")
+    tokenizer = load_tokenizer(tokenizer_path)
+    fingerprint_verified = validate_tokenizer_checkpoint(
+        tokenizer_path, checkpoint
+    )
+    if len(tokenizer) != model.config.vocab_size:
+        raise ValueError(
+            f"Tokenizer vocabulary ({len(tokenizer)}) does not match model "
+            f"vocabulary ({model.config.vocab_size})"
+        )
+    return model, tokenizer, fingerprint_verified
 
 
 # ===========================================================================
@@ -159,7 +192,7 @@ def generate_text(
     max_tokens  : int   = MAX_NEW_TOKENS,
     temperature : float = TEMPERATURE,
     top_k       : int   = TOP_K,
-) -> str:
+) -> tuple[str, str]:
     """
     Generate text given a prompt string.
 
@@ -184,6 +217,10 @@ def generate_text(
     """
     device = next(model.parameters()).device
 
+    _validate_generation_settings(
+        max_tokens, temperature, top_k, vocab_size=_tokenizer_vocab_size(tokenizer)
+    )
+
     # ── Encode the prompt ─────────────────────────────────────────────
     idx = encode_prompt(prompt, tokenizer, str(device))
     prompt_length = idx.size(1)
@@ -203,6 +240,7 @@ def generate_text(
             max_new_tokens = max_tokens,
             temperature    = temperature,
             top_k          = top_k,
+            eos_token_id   = getattr(tokenizer, "eos_token_id", None),
         )
 
     # ── Decode all token IDs back to a string ─────────────────────────
@@ -238,44 +276,81 @@ def generate_streaming(
         (same as generate_text)
     """
     from torch.nn import functional as F
-    import math
+
+    _validate_generation_settings(
+        max_tokens, temperature, top_k, vocab_size=_tokenizer_vocab_size(tokenizer)
+    )
+    if model.training:
+        raise RuntimeError(
+            "Streaming generation requires model.eval() so dropout is disabled."
+        )
 
     device = next(model.parameters()).device
-    idx    = encode_prompt(prompt, tokenizer, str(device))
+    idx = encode_prompt(prompt, tokenizer, str(device))
+    text_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    supports_cache = callable(getattr(model, "forward_cached", None))
+    cached_logits = None
+    past_key_values = None
+    cached_context_length = 0
 
-    # Print the prompt first (so the output looks continuous)
+    # Print the prompt first (so the output looks continuous).
     print(prompt, end="", flush=True)
 
     with torch.no_grad():
-        for _ in range(max_tokens):
+        if supports_cache:
+            initial_context = idx[:, -model.config.block_size:]
+            cached_logits, past_key_values = model.forward_cached(initial_context)
+            cached_context_length = initial_context.size(1)
 
-            # Crop to block_size if needed
-            idx_cond = idx if idx.size(1) <= model.config.block_size \
-                       else idx[:, -model.config.block_size:]
+        for generation_index in range(max_tokens):
+            if supports_cache:
+                logits = cached_logits[:, -1, :]
+            else:
+                idx_cond = idx[:, -model.config.block_size:]
+                logits, _ = model(idx_cond)
+                logits = logits[:, -1, :]
 
-            # Forward pass — only need the last token's logits
-            logits, _ = model(idx_cond)
-            logits     = logits[:, -1, :]           # (1, vocab_size)
+            if temperature == 0:
+                next_token = torch.argmax(logits, dim=-1, keepdim=True)
+            else:
+                logits = logits / temperature
+                if top_k:
+                    top_indices = torch.topk(
+                        logits, k=top_k, dim=-1
+                    ).indices
+                    keep = torch.zeros_like(logits, dtype=torch.bool)
+                    keep.scatter_(dim=-1, index=top_indices, value=True)
+                    logits = logits.masked_fill(~keep, float("-inf"))
+                probabilities = F.softmax(logits, dim=-1)
+                next_token = torch.multinomial(probabilities, num_samples=1)
 
-            # Apply temperature
-            logits = logits / temperature
+            token_id = int(next_token.item())
+            if token_id == getattr(tokenizer, "eos_token_id", None):
+                break
+            token_bytes = tokenizer.vocab[token_id]
+            token_str = text_decoder.decode(token_bytes, final=False)
+            if token_str:
+                print(token_str, end="", flush=True)
 
-            # Top-k filtering
-            if top_k is not None:
-                top_values, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                logits[logits < top_values[:, [-1]]] = float("-inf")
+            idx = torch.cat((idx, next_token), dim=1)
 
-            # Sample
-            probs      = F.softmax(logits, dim=-1)
-            next_token = torch.multinomial(probs, num_samples=1)  # (1, 1)
+            if supports_cache and generation_index + 1 < max_tokens:
+                if cached_context_length < model.config.block_size:
+                    cached_logits, past_key_values = model.forward_cached(
+                        next_token,
+                        past_key_values,
+                    )
+                    cached_context_length += 1
+                else:
+                    sliding_context = idx[:, -model.config.block_size:]
+                    cached_logits, past_key_values = model.forward_cached(
+                        sliding_context
+                    )
+                    cached_context_length = sliding_context.size(1)
 
-            # Decode just this one token and print it immediately
-            token_str = tokenizer.decode([next_token.item()])
-            print(token_str, end="", flush=True)
-
-            # Append to running sequence
-            idx = torch.cat([idx, next_token], dim=1)
-
+    final_text = text_decoder.decode(b"", final=True)
+    if final_text:
+        print(final_text, end="", flush=True)
     print()   # newline at the end
 
 
@@ -411,8 +486,19 @@ if __name__ == "__main__":
 
     # ── Load model and tokenizer (done once, shared across all prompts) ──
     print(f"Using device: {DEVICE}\n")
-    model     = load_model(args.checkpoint, DEVICE)
-    tokenizer = load_tokenizer(args.tokenizer)
+    model, tokenizer, fingerprint_verified = load_model_and_tokenizer(
+        args.checkpoint, args.tokenizer, DEVICE
+    )
+    print(
+        "Tokenizer fingerprint: "
+        + ("verified" if fingerprint_verified else "legacy / unverified")
+    )
+    if args.tokens < 1:
+        raise SystemExit("--tokens must be positive")
+    if not math.isfinite(args.temp) or args.temp < 0:
+        raise SystemExit("--temp must be finite and non-negative")
+    if args.top_k < 0:
+        raise SystemExit("--top_k must be zero (disabled) or positive")
 
     # ── One-shot or interactive ───────────────────────────────────────
     if args.prompt is not None:

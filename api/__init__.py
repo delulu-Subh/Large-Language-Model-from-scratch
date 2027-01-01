@@ -1,0 +1,1 @@
+"""MiniGPT local application API."""

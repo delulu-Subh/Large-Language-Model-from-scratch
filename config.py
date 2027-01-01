@@ -25,8 +25,8 @@ How to use it in your other files:
     path  = cfg.paths.checkpoint # file paths in cfg.paths
 
 Preset sizes (pass --preset when running train.py):
-    nano    →  ~200K  params  (trains in minutes on a laptop CPU)
-    small   →  ~10M   params  (good for experimenting on a GPU)
+    nano    →  ~0.4M  params  (for smoke tests and CPU experiments)
+    small   →  ~14M   params  (good for experimenting on a GPU)
     medium  →  ~85M   params  (GPT-2 small equivalent)
     large   →  ~350M  params  (GPT-2 medium equivalent, needs a good GPU)
 """
@@ -35,7 +35,10 @@ import os
 import sys
 import json
 import argparse
+import math
 from dataclasses import dataclass, field, asdict
+from numbers import Integral, Real
+from pathlib import Path
 from typing import Optional
 
 
@@ -53,10 +56,10 @@ class ModelConfig:
     load a checkpoint trained with different values.
     """
     vocab_size  : int   = 2000   # must match your tokenizer's vocab_size
-    block_size  : int   = 256    # context window (max tokens seen at once)
-    n_layer     : int   = 6      # number of stacked transformer blocks
-    n_head      : int   = 6      # attention heads per block
-    n_embd      : int   = 384    # embedding dimension (must be divisible by n_head)
+    block_size  : int   = 512    # context window (max tokens seen at once)
+    n_layer     : int   = 4      # number of stacked transformer blocks
+    n_head      : int   = 4      # attention heads per block
+    n_embd      : int   = 128    # embedding dimension (must be divisible by n_head)
     dropout     : float = 0.1    # dropout probability (0.0 = disabled)
     bias        : bool  = True   # use bias in Linear + LayerNorm layers
 
@@ -69,8 +72,8 @@ class TrainConfig:
     You can safely change these between runs without invalidating checkpoints.
     """
     # ── Batching ──────────────────────────────────────────────────────
-    batch_size    : int   = 32      # sequences per gradient update
-    max_iters     : int   = 5000    # total training steps
+    batch_size    : int   = 16       # sequences per gradient update
+    max_iters     : int   = 50000    # total training steps
 
     # ── Optimiser (AdamW) ─────────────────────────────────────────────
     lr            : float = 3e-4    # peak learning rate
@@ -81,13 +84,13 @@ class TrainConfig:
 
     # ── Learning rate schedule ────────────────────────────────────────
     warmup_iters  : int   = 100     # steps to linearly ramp LR from 0 → lr
-    lr_decay_iters: int   = 5000    # steps over which cosine decay runs
+    lr_decay_iters: int   = 50000   # steps over which cosine decay runs
     min_lr        : float = 3e-5    # LR floor (never drops below this)
 
     # ── Logging and saving ────────────────────────────────────────────
-    eval_interval : int   = 250     # evaluate on val set every N steps
-    save_interval : int   = 500     # save checkpoint every N steps
-    eval_iters    : int   = 50      # batches to average for val loss estimate
+    eval_interval : int   = 500     # evaluate on val set every N steps
+    save_interval : int   = 1000    # save checkpoint every N steps
+    eval_iters    : int   = 5       # batches to average for val loss estimate
     log_interval  : int   = 10      # print training loss every N steps
 
     # ── Data split ────────────────────────────────────────────────────
@@ -116,9 +119,10 @@ class PathConfig:
     Change these if you want to store files in different locations.
     """
     data_dir       : str = "data"              # folder for raw + tokenized data
-    raw_text       : str = "data/input.txt"    # training corpus
-    train_bin      : str = "data/train.bin"    # tokenized training data
-    val_bin        : str = "data/val.bin"      # tokenized validation data
+    raw_text       : str = "data/input.jsonl"  # one complete document per JSONL record
+    train_bin      : str = "data/train.bin"    # tokenized training documents
+    val_bin        : str = "data/val.bin"      # tokenized validation documents
+    test_bin       : str = "data/test.bin"     # independent held-out test documents
     tokenizer      : str = "tokenizer.json"    # saved tokenizer vocabulary
     checkpoint     : str = "checkpoint.pt"     # saved model weights
     log_file       : str = "train_log.txt"     # optional training log (can be "")
@@ -160,6 +164,155 @@ class Config:
         m = self.model
         t = self.train
 
+        integer_values = {
+            "vocab_size": m.vocab_size,
+            "block_size": m.block_size,
+            "n_layer": m.n_layer,
+            "n_head": m.n_head,
+            "n_embd": m.n_embd,
+            "batch_size": t.batch_size,
+            "max_iters": t.max_iters,
+            "warmup_iters": t.warmup_iters,
+            "lr_decay_iters": t.lr_decay_iters,
+            "eval_interval": t.eval_interval,
+            "save_interval": t.save_interval,
+            "eval_iters": t.eval_iters,
+            "log_interval": t.log_interval,
+            "seed": t.seed,
+            "max_new_tokens": self.generate.max_new_tokens,
+            "top_k": self.generate.top_k,
+        }
+        for name, value in integer_values.items():
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise ValueError(f"{name} must be an integer")
+
+        real_values = {
+            "dropout": m.dropout,
+            "learning rate": t.lr,
+            "minimum learning rate": t.min_lr,
+            "weight decay": t.weight_decay,
+            "gradient clipping norm": t.grad_clip,
+            "AdamW beta1": t.beta1,
+            "AdamW beta2": t.beta2,
+            "validation split": t.val_split,
+            "generation temperature": self.generate.temperature,
+        }
+        for name, value in real_values.items():
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise ValueError(f"{name} must be numeric")
+
+        if not isinstance(m.bias, bool):
+            raise ValueError("bias must be a boolean")
+        if not isinstance(self.generate.stream, bool):
+            raise ValueError("stream must be a boolean")
+        path_fields = (
+            "data_dir",
+            "raw_text",
+            "train_bin",
+            "val_bin",
+            "test_bin",
+            "tokenizer",
+            "checkpoint",
+            "log_file",
+        )
+        for name in path_fields:
+            value = getattr(self.paths, name)
+            if not isinstance(value, str):
+                raise ValueError(f"{name} path must be a string")
+            if name != "log_file" and not value.strip():
+                raise ValueError(f"{name} path must not be blank")
+
+        # These paths are read from or written by the pretraining pipeline.
+        # Reject aliases (including existing symlinks and Windows case
+        # differences) before tokenization can overwrite a source artifact.
+        file_paths = {
+            "raw_text": self.paths.raw_text,
+            "tokenizer": self.paths.tokenizer,
+            "train_bin": self.paths.train_bin,
+            "val_bin": self.paths.val_bin,
+            "test_bin": self.paths.test_bin,
+            "checkpoint": self.paths.checkpoint,
+        }
+        resolved_paths: dict[str, str] = {}
+        for name, value in file_paths.items():
+            try:
+                resolved_paths[name] = os.path.normcase(
+                    str(Path(value).expanduser().resolve())
+                )
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(f"{name} path cannot be resolved: {exc}") from exc
+
+        names = list(resolved_paths)
+        for index, name in enumerate(names):
+            for other_name in names[index + 1:]:
+                if resolved_paths[name] == resolved_paths[other_name]:
+                    raise ValueError(
+                        f"{name} and {other_name} paths must not refer to the same file"
+                    )
+
+        data_dir_path = Path(
+            os.path.normcase(
+                str(Path(self.paths.data_dir).expanduser().resolve())
+            )
+        )
+        existing_ancestor = data_dir_path
+        while not existing_ancestor.exists() and existing_ancestor != existing_ancestor.parent:
+            existing_ancestor = existing_ancestor.parent
+        if existing_ancestor.exists() and not existing_ancestor.is_dir():
+            raise ValueError(
+                "data_dir path must not be an existing file or be nested beneath a file"
+            )
+
+        manifest_path = os.path.normcase(
+            str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json").resolve())
+        )
+        if resolved_paths["raw_text"] == manifest_path:
+            raise ValueError("raw_text path must not overwrite the pretraining manifest")
+
+        all_paths = {
+            **resolved_paths,
+            "manifest": manifest_path,
+        }
+        staging_paths = {
+            "token_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.train_bin}.all.tmp").expanduser().resolve())
+            ),
+            "train_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.train_bin}.tmp").expanduser().resolve())
+            ),
+            "val_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.val_bin}.tmp").expanduser().resolve())
+            ),
+            "test_cache_staging": os.path.normcase(
+                str(Path(f"{self.paths.test_bin}.tmp").expanduser().resolve())
+            ),
+            "manifest_staging": os.path.normcase(
+                str((Path(self.paths.data_dir).expanduser() / "pretraining_manifest.json.tmp").resolve())
+            ),
+        }
+        all_paths.update(staging_paths)
+
+        for name, resolved_path in all_paths.items():
+            file_path = Path(resolved_path)
+            if data_dir_path == file_path or file_path in data_dir_path.parents:
+                raise ValueError(
+                    f"data_dir path must not equal or be nested beneath the {name} path"
+                )
+
+        names = list(all_paths)
+        for index, name in enumerate(names):
+            for other_name in names[index + 1:]:
+                if all_paths[name] == all_paths[other_name]:
+                    raise ValueError(
+                        f"{name} and {other_name} paths must not refer to the same file"
+                    )
+
+        if not isinstance(self.preset, str):
+            raise ValueError("preset must be a string")
+
+        if m.n_head < 1 or m.n_layer < 1 or m.n_embd < 1:
+            raise ValueError("n_layer, n_head, and n_embd must be positive")
+
         if m.n_embd % m.n_head != 0:
             raise ValueError(
                 f"n_embd ({m.n_embd}) must be divisible by n_head ({m.n_head}). "
@@ -167,18 +320,45 @@ class Config:
                 f"n_head={m.n_embd // (m.n_embd // m.n_head)}."
             )
 
-        if m.vocab_size < 256:
+        if not 256 < m.vocab_size <= 65_535:
             raise ValueError(
-                f"vocab_size ({m.vocab_size}) must be >= 256 "
-                f"(the tokenizer always starts with 256 base byte tokens)."
+                f"vocab_size ({m.vocab_size}) must be between 257 and 65,535 "
+                "so the reserved EOS token also fits in unsigned 16-bit IDs."
             )
 
         if m.block_size < 8:
             raise ValueError(f"block_size ({m.block_size}) is too small. Use at least 8.")
+        if not 0.0 <= m.dropout < 1.0:
+            raise ValueError("dropout must be in the interval [0, 1)")
+        if t.batch_size < 1 or t.max_iters < 1:
+            raise ValueError("batch_size and max_iters must be positive")
+        finite_values = {
+            "learning rate": t.lr,
+            "minimum learning rate": t.min_lr,
+            "weight decay": t.weight_decay,
+            "gradient clipping norm": t.grad_clip,
+            "AdamW beta1": t.beta1,
+            "AdamW beta2": t.beta2,
+            "generation temperature": self.generate.temperature,
+        }
+        for name, value in finite_values.items():
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+        if t.weight_decay < 0:
+            raise ValueError("weight_decay cannot be negative")
+        if t.grad_clip < 0:
+            raise ValueError("grad_clip cannot be negative; use 0 to disable clipping")
+        if not 0.0 <= t.beta1 < 1.0 or not 0.0 <= t.beta2 < 1.0:
+            raise ValueError("AdamW beta1 and beta2 must be in [0, 1)")
+        if t.warmup_iters < 0 or t.lr_decay_iters < 1:
+            raise ValueError("warmup_iters must be non-negative and lr_decay_iters positive")
+        if t.eval_interval < 1 or t.save_interval < 1 or t.eval_iters < 1 or t.log_interval < 1:
+            raise ValueError("evaluation, save, and logging intervals must be positive")
 
-        if t.min_lr >= t.lr:
+        if t.lr <= 0 or t.min_lr < 0 or t.min_lr >= t.lr:
             raise ValueError(
-                f"min_lr ({t.min_lr}) must be less than lr ({t.lr})."
+                f"learning rates must satisfy 0 <= min_lr ({t.min_lr}) < "
+                f"lr ({t.lr})."
             )
 
         if t.warmup_iters >= t.max_iters:
@@ -186,14 +366,26 @@ class Config:
                 f"warmup_iters ({t.warmup_iters}) must be less than "
                 f"max_iters ({t.max_iters})."
             )
+        if t.lr_decay_iters <= t.warmup_iters:
+            raise ValueError(
+                "lr_decay_iters must be greater than warmup_iters so the "
+                "cosine schedule has a valid decay interval."
+            )
 
         if not (0.0 < t.val_split < 1.0):
             raise ValueError(f"val_split ({t.val_split}) must be between 0 and 1.")
 
-        if self.generate.temperature <= 0:
+        if t.seed < 0:
+            raise ValueError("seed must be non-negative; use 0 to disable")
+
+        if self.generate.max_new_tokens < 1:
+            raise ValueError("max_new_tokens must be positive")
+        if self.generate.top_k < 0:
+            raise ValueError("top_k must be zero (disabled) or positive")
+        if self.generate.temperature < 0:
             raise ValueError(
-                f"temperature ({self.generate.temperature}) must be > 0. "
-                f"Use a very small value like 0.01 instead of 0 for near-greedy."
+                f"temperature ({self.generate.temperature}) cannot be negative; "
+                "use 0 for greedy decoding or a positive value for sampling."
             )
 
     # ------------------------------------------------------------------
@@ -218,13 +410,21 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Config":
-        """Reconstruct a Config from a plain dictionary (e.g. loaded from JSON)."""
-        cfg          = cls()
-        cfg.preset   = d.get("preset", "custom")
-        cfg.model    = ModelConfig(**d["model"])
-        cfg.train    = TrainConfig(**d["train"])
-        cfg.generate = GenerateConfig(**d["generate"])
-        cfg.paths    = PathConfig(**d["paths"])
+        """Reconstruct and validate a Config from a plain dictionary."""
+        if not isinstance(d, dict):
+            raise ValueError("Configuration document must be a JSON object")
+
+        try:
+            cfg = cls(
+                preset=d.get("preset", "custom"),
+                model=ModelConfig(**d["model"]),
+                train=TrainConfig(**d["train"]),
+                generate=GenerateConfig(**d["generate"]),
+                paths=PathConfig(**d["paths"]),
+            )
+            cfg.validate()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid configuration document: {exc}") from exc
         return cfg
 
     @classmethod
@@ -294,8 +494,8 @@ PRESETS: dict[str, dict] = {
     # ~200K parameters.  Trains in minutes on a laptop CPU.
     # Good for: verifying your code works end-to-end before scaling up.
     "nano": dict(
-        n_layer=4, n_head=4, n_embd=128,
-        block_size=64, batch_size=16, max_iters=2000,
+        n_layer=2, n_head=2, n_embd=64,
+        block_size=128, batch_size=8, max_iters=2000,
         lr=3e-4, warmup_iters=50, lr_decay_iters=2000,
     ),
 
@@ -304,7 +504,7 @@ PRESETS: dict[str, dict] = {
     # Good for: first real experiments, Shakespeare-scale datasets.
     "small": dict(
         n_layer=6, n_head=6, n_embd=384,
-        block_size=256, batch_size=32, max_iters=5000,
+        block_size=512, batch_size=16, max_iters=5000,
         lr=3e-4, warmup_iters=100, lr_decay_iters=5000,
     ),
 
@@ -411,8 +611,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--weight_decay",  type=float, help="Weight decay")
     p.add_argument("--grad_clip",     type=float, help="Gradient clipping norm")
     p.add_argument("--warmup_iters",  type=int,   help="LR warmup steps")
+    p.add_argument("--lr_decay_iters",type=int,   help="Cosine decay steps")
+    p.add_argument("--min_lr",         type=float, help="Minimum learning rate")
+    p.add_argument("--beta1",          type=float, help="AdamW beta1")
+    p.add_argument("--beta2",          type=float, help="AdamW beta2")
+    p.add_argument("--eval_interval", type=int,   help="Validation interval")
+    p.add_argument("--save_interval", type=int,   help="Checkpoint interval")
+    p.add_argument("--eval_iters",    type=int,   help="Validation batches")
+    p.add_argument("--log_interval",  type=int,   help="Logging interval")
     p.add_argument("--val_split",     type=float, help="Validation data fraction")
     p.add_argument("--seed",          type=int,   help="Random seed")
+    p.add_argument("--device",        type=str,   help="Training device: cpu, cuda, or mps")
 
     # ── Generation ────────────────────────────────────────────────────
     p.add_argument("--max_new_tokens", type=int,   help="Tokens to generate")
@@ -436,7 +645,7 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
         2. Preset values   (--preset small)
         3. Default values  (defined in the dataclasses above)
 
-    This is the function you call at the top of train.py and generate.py.
+    This is the function used by the pretraining entry point in train.py.
 
     Args:
         args : parsed argparse.Namespace, or None to parse sys.argv automatically
@@ -467,10 +676,20 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     # Training
     if args.batch_size   is not None: cfg.train.batch_size   = args.batch_size
     if args.max_iters    is not None: cfg.train.max_iters    = args.max_iters
+    if args.max_iters is not None and args.lr_decay_iters is None:
+        cfg.train.lr_decay_iters = cfg.train.max_iters
     if args.lr           is not None: cfg.train.lr           = args.lr
     if args.weight_decay is not None: cfg.train.weight_decay = args.weight_decay
     if args.grad_clip    is not None: cfg.train.grad_clip    = args.grad_clip
     if args.warmup_iters is not None: cfg.train.warmup_iters = args.warmup_iters
+    if args.lr_decay_iters is not None: cfg.train.lr_decay_iters = args.lr_decay_iters
+    if args.min_lr is not None: cfg.train.min_lr = args.min_lr
+    if args.beta1 is not None: cfg.train.beta1 = args.beta1
+    if args.beta2 is not None: cfg.train.beta2 = args.beta2
+    if args.eval_interval is not None: cfg.train.eval_interval = args.eval_interval
+    if args.save_interval is not None: cfg.train.save_interval = args.save_interval
+    if args.eval_iters is not None: cfg.train.eval_iters = args.eval_iters
+    if args.log_interval is not None: cfg.train.log_interval = args.log_interval
     if args.val_split    is not None: cfg.train.val_split    = args.val_split
     if args.seed         is not None: cfg.train.seed         = args.seed
 
@@ -482,9 +701,10 @@ def get_config(args: Optional[argparse.Namespace] = None) -> Config:
     # Paths
     if args.data_dir   is not None:
         cfg.paths.data_dir   = args.data_dir
-        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.txt")
+        cfg.paths.raw_text   = os.path.join(args.data_dir, "input.jsonl")
         cfg.paths.train_bin  = os.path.join(args.data_dir, "train.bin")
         cfg.paths.val_bin    = os.path.join(args.data_dir, "val.bin")
+        cfg.paths.test_bin   = os.path.join(args.data_dir, "test.bin")
     if args.checkpoint is not None: cfg.paths.checkpoint = args.checkpoint
     if args.tokenizer  is not None: cfg.paths.tokenizer  = args.tokenizer
 

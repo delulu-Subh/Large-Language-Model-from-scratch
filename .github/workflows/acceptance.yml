@@ -1,0 +1,193 @@
+name: MiniGPT trained-checkpoint acceptance
+
+on:
+  push:
+    branches:
+      - feat/minigpt-chat-foundation
+    paths:
+      - ".github/workflows/acceptance.yml"
+      - ".github/workflows/train-sft.yml"
+      - "evaluate_assistant.py"
+      - "prepare_oasst1.py"
+      - "prepare_oasst1_corpus.py"
+      - "sft.py"
+      - "chat.py"
+      - "chat_format.py"
+      - "model.py"
+      - "checkpoint_utils.py"
+      - "config.py"
+      - "tokenizer.py"
+      - "train.py"
+      - "pretraining_data.py"
+      - "download_data.py"
+      - "scripts/browser_acceptance.py"
+      - "scripts/model_quality_gate.py"
+      - "Dockerfile"
+      - "api/**"
+      - "frontend/**"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: minigpt-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trained-checkpoint-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 390
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v7
+
+      - name: Wait for the latest OASST1 SFT run and download its checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          deadline=$((SECONDS + 22200))
+          while (( SECONDS < deadline )); do
+            runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/train-sft.yml/runs?branch=feat/minigpt-chat-foundation&per_page=20" \
+              --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | [.id, .run_number, .status, (.conclusion // "")] | @tsv')
+            if [[ -z "$runs" ]]; then
+              echo "No OASST1 SFT run was found."
+              exit 1
+            fi
+
+            # Ignore workflow runs whose training job was skipped. This can
+            # happen when workflow files change without the [run-sft] marker.
+            # Prefer the newest run that actually executed train-and-evaluate.
+            selected=""
+            while IFS=$'\t' read -r candidate_id candidate_number candidate_status candidate_conclusion; do
+              [[ -n "$candidate_id" ]] || continue
+              job_info=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${candidate_id}/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "train-and-evaluate")][0] | if . == null then ["", ""] else [.status // "", (.conclusion // "")] end | @tsv')
+              read -r candidate_job_status candidate_job_conclusion <<< "$job_info"
+              if [[ -z "$candidate_job_status" || "$candidate_job_conclusion" == "skipped" ]]; then
+                continue
+              fi
+              selected=$(printf '%s\t%s\t%s\t%s\t%s\t%s' \
+                "$candidate_id" "$candidate_number" "$candidate_status" \
+                "$candidate_conclusion" "$candidate_job_status" "$candidate_job_conclusion")
+              break
+            done <<< "$runs"
+
+            if [[ -z "$selected" ]]; then
+              echo "No SFT workflow run has executed the training job."
+              exit 1
+            fi
+            IFS=$'\t' read -r run_id run_number status conclusion job_status job_conclusion <<< "$selected"
+            echo "Latest executed SFT run: $run_id (run $run_number), workflow=$status/$conclusion, training_job=$job_status/$job_conclusion"
+
+            if [[ "$job_status" == "completed" ]]; then
+              if [[ "$job_conclusion" != "success" || "$conclusion" != "success" ]]; then
+                echo "Latest executed SFT training job did not succeed."
+                exit 1
+              fi
+              artifact_present=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" \
+                --jq "any(.artifacts[]; .name == \"minigpt-oasst1-sft-${run_number}\" and .expired == false)")
+              if [[ "$artifact_present" != "true" ]]; then
+                echo "The successful SFT run did not publish its expected checkpoint artifact."
+                exit 1
+              fi
+              gh run download "$run_id" \
+                --repo "$GITHUB_REPOSITORY" \
+                --name "minigpt-oasst1-sft-$run_number" \
+                --dir artifacts
+              test -s artifacts/minigpt-small-base.pt
+              test -s artifacts/minigpt-small-base.best.pt
+              test -s artifacts/minigpt-tokenizer.json
+              test -s artifacts/minigpt-sft.pt
+              test -s artifacts/pre-sft-evaluation-report.json
+              test -s artifacts/sft-evaluation-report.json
+              test -s artifacts/metric-comparison.json
+              test -s artifacts/oasst1-pretraining-preparation.json
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Timed out waiting for the OASST1 SFT workflow."
+          exit 1
+
+      - name: Set up Python and Chromium
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install browser acceptance dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "playwright>=1.50,<2"
+          python -m playwright install --with-deps chromium
+
+      - name: Generate held-out repetition diagnostics
+        run: |
+          python scripts/quality_diagnostics.py \
+            artifacts/sft-evaluation-report.json \
+            --output artifacts/repetition-diagnostics.json
+
+      - name: Build production container with the trained checkpoint
+        run: |
+          docker build --tag minigpt:acceptance .
+          docker volume create minigpt-acceptance-data
+          docker run --detach \
+            --name minigpt-acceptance \
+            --publish 127.0.0.1:8000:8000 \
+            --volume "$PWD/artifacts:/models:ro" \
+            --mount type=volume,source=minigpt-acceptance-data,target=/data \
+            --env MINIGPT_CHECKPOINT=/models/minigpt-sft.pt \
+            --env MINIGPT_TOKENIZER=/models/minigpt-tokenizer.json \
+            --env MINIGPT_DB_PATH=/data/minigpt.sqlite3 \
+            --env MINIGPT_DEVICE=cpu \
+            minigpt:acceptance
+
+      - name: Exercise trained model through the browser and restart the container
+        id: browser_acceptance
+        run: python scripts/browser_acceptance.py --base-url http://127.0.0.1:8000 --tokenizer artifacts/minigpt-tokenizer.json --output artifacts/browser-acceptance.json
+
+      - name: Enforce held-out assistant quality gate
+        if: always()
+        run: |
+          test -s artifacts/sft-evaluation-report.json
+          test -s artifacts/repetition-diagnostics.json
+          python scripts/model_quality_gate.py \
+            --evaluation-report artifacts/sft-evaluation-report.json \
+            --repetition-report artifacts/repetition-diagnostics.json \
+            --output artifacts/quality-gate.json
+
+      - name: Capture container logs on acceptance failure
+        if: failure()
+        run: docker logs minigpt-acceptance 2>&1 || true
+
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: minigpt-browser-acceptance-${{ github.run_number }}
+          path: |
+            artifacts/browser-acceptance.json
+            artifacts/minigpt-small-base.pt
+            artifacts/minigpt-small-base.best.pt
+            artifacts/minigpt-tokenizer.json
+            artifacts/minigpt-sft.pt
+            artifacts/bundled-base-evaluation-report.json
+            artifacts/pre-sft-evaluation-report.json
+            artifacts/sft-evaluation-report.json
+            artifacts/repetition-diagnostics.json
+            artifacts/quality-gate.json
+            artifacts/metric-comparison.json
+            artifacts/oasst1-pretraining-preparation.json
+            artifacts/oasst1-train-preparation.json
+            artifacts/oasst1-evaluation-preparation.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Clean up container and volume
+        if: always()
+        run: |
+          docker rm --force minigpt-acceptance 2>/dev/null || true
+          docker volume rm minigpt-acceptance-data 2>/dev/null || true
