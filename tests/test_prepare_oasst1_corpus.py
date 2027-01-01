@@ -210,7 +210,11 @@ def test_write_documents_jsonl_atomic_serializes_one_document_per_line(tmp_path)
 
     output = tmp_path / "input.jsonl"
     docs = [
-        {"id": "doc-1", "text": "hello\nworld 東京"},
+        {
+            "id": "doc-1",
+            "text": "hello\\nworld 東京",
+            "split_group_id": "tree-1",
+        },
         {"id": "doc-2", "text": "second document"},
     ]
     path = write_documents_jsonl_atomic(docs, output)

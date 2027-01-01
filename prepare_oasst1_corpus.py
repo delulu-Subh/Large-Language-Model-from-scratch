@@ -137,11 +137,18 @@ def write_documents_jsonl_atomic(
                     raise ValueError("Each pretraining JSONL document needs non-empty id and text")
                 if document_id in seen_ids:
                     raise ValueError(f"Duplicate pretraining document id: {document_id}")
+                split_group_id = document.get("split_group_id")
+                if split_group_id is not None and (
+                    not isinstance(split_group_id, str) or not split_group_id.strip()
+                ):
+                    raise ValueError(
+                        "Each pretraining split_group_id must be a non-empty string"
+                    )
                 seen_ids.add(document_id)
-                handle.write(json.dumps(
-                    {"id": document_id, "text": text},
-                    ensure_ascii=False,
-                ))
+                record = {"id": document_id, "text": text}
+                if split_group_id is not None:
+                    record["split_group_id"] = split_group_id
+                handle.write(json.dumps(record, ensure_ascii=False))
                 handle.write("\n")
                 count += 1
             if count == 0:
